@@ -36,6 +36,10 @@ $perfiles=@(
  [pscustomobject]@{Id='1';Nombre='Cloudflare';IPs=@('1.1.1.1','1.0.0.1');Nota='General'}
  [pscustomobject]@{Id='2';Nombre='Google';IPs=@('8.8.8.8','8.8.4.4');Nota='General'}
  [pscustomobject]@{Id='3';Nombre='Quad9';IPs=@('9.9.9.9','149.112.112.112');Nota='Bloqueo de amenazas'}
+ [pscustomobject]@{Id='10';Nombre='OpenDNS';IPs=@('208.67.222.222','208.67.220.220');Nota='OpenDNS Home'}
+ [pscustomobject]@{Id='11';Nombre='Control D';IPs=@('76.76.2.0','76.76.10.0');Nota='Sin filtros'}
+ [pscustomobject]@{Id='12';Nombre='AdGuard';IPs=@('94.140.14.14','94.140.15.15');Nota='Anuncios y rastreo'}
+ [pscustomobject]@{Id='13';Nombre='CleanBrowsing';IPs=@('185.228.168.9','185.228.169.9');Nota='Bloqueo de amenazas'}
 )
 function Estado-Dns($nic){
  $idx=$nic.GetIPProperties().GetIPv4Properties().Index
@@ -44,7 +48,7 @@ function Estado-Dns($nic){
  $guid=([guid]$nic.Id).ToString('B')
  $reg=Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
  $auto=[string]::IsNullOrWhiteSpace($reg.NameServer)
- [pscustomobject]@{Id=$guid;Indice=$idx;Nombre=$nic.Name;Auto=$auto;IPs=@($obj.ServerAddresses|Where-Object {$_});Objeto=$obj}
+ [pscustomobject]@{Id=$guid;Indice=$idx;Wifi=($nic.NetworkInterfaceType -eq 'Wireless80211');Nombre=$nic.Name;Auto=$auto;IPs=@($obj.ServerAddresses|Where-Object {$_});Objeto=$obj}
 }
 function Describir-Dns($cfg){
  $modo=if($cfg.Auto){'Automático'}else{'Manual'}
@@ -59,37 +63,94 @@ function Consultar-Dns($ip,$dominio){
  }catch{}
  return -1
 }
+function Ruta-Dns($ip,$cfg){
+ # Resolve-DnsName sigue la tabla de rutas de Windows.
+ try{
+  $ruta=@(Find-NetRoute -RemoteIPAddress $ip -ErrorAction Stop)
+  return ($ruta.Count -gt 0 -and !($ruta|Where-Object InterfaceIndex -ne $cfg.Indice))
+ }catch{return $false}
+}
+function Puntuar-Dns($opciones,$tiempos,$rondas){
+ foreach($p in $opciones){
+  $muestras=@(foreach($ip in $p.IPs){$tiempos[$ip]})
+  $v=@($muestras|Where-Object {$_ -ge 0}|Sort-Object)
+  $total=$rondas*$p.IPs.Count
+  $med=$p90=$nota=[double]::MaxValue
+  if($v.Count){
+   $med=($v[[math]::Floor(($v.Count-1)/2)]+$v[[math]::Floor($v.Count/2)])/2
+   $p90=$v[([math]::Ceiling($v.Count*.9)-1)]
+   $nota=$med*0.7+$p90*0.3
+  }
+  [pscustomobject]@{Id=$p.Id;Nombre=$p.Nombre;Nota=$p.Nota;OK=$v.Count;Total=$total;Exito=$v.Count/$total;Mediana=$med;P90=$p90;Costo=$nota}
+ }
+}
+function Elegir-Dns($orden){
+ $mejor=$orden|Where-Object Exito -eq 1|Sort-Object Costo|Select-Object -First 1
+ if(!$mejor){return}
+ $actual=$orden|Where-Object Id -eq '—'
+ if($actual -and $actual.Exito -eq 1 -and ($actual.Costo-$mejor.Costo) -le [math]::Max(3.0,$actual.Costo*0.1)){return $actual}
+ return $mejor
+}
 function Comparar-Dns($cfg){
  $opciones=@($perfiles)
- if($cfg.IPs.Count){$opciones=@([pscustomobject]@{Id='—';Nombre='Actual';IPs=$cfg.IPs})+$opciones}
+ if($cfg.IPs.Count){$opciones=@([pscustomobject]@{Id='—';Nombre='Actual';IPs=$cfg.IPs;Nota='Configuración actual'})+$opciones}
  $dominios='example.com.','www.microsoft.com.','github.com.','www.wikipedia.org.','www.mozilla.org.'
  $tiempos=@{}
- $lista=@($opciones | ForEach-Object {$_.IPs[0]} | Select-Object -Unique)
- foreach($ip in $lista){$tiempos[$ip]=@()}
+ $lista=@($opciones | ForEach-Object {$_.IPs} | Select-Object -Unique)
+ $tipo=if($cfg.Wifi){'Wi-Fi'}else{'IPv4'}
+ Linea "PRUEBA DNS  /  $tipo  ·  $($cfg.Nombre)"
+ Write-Host '  Cinco dominios por servidor. No se cambia la configuración.'
+ foreach($ip in $lista){
+  $tiempos[$ip]=@()
+  if(!(Ruta-Dns $ip $cfg)){
+   Aviso "Windows no enruta $ip por $($cfg.Nombre). Elegí la placa activa en 9."
+   return
+  }
+ }
  $null=Consultar-Dns $lista[0] 'example.com.'
+ $paso=0
  foreach($d in $dominios){
-  Tramo '  ·  ' Cyan;Write-Host $d
-  foreach($ip in ($lista|Get-Random -Count $lista.Count)){$tiempos[$ip]+=(Consultar-Dns $ip $d)}
+  $paso++
+  Tramo "  $paso/5  " Cyan;Write-Host $d
+  foreach($ip in ($lista|Get-Random -Count $lista.Count)){
+   if(!(Ruta-Dns $ip $cfg)){Aviso 'Cambió la ruta durante la prueba. Repetí la comparación.';return}
+   $tiempos[$ip]+=(Consultar-Dns $ip $d)
+  }
  }
- $resultados=foreach($p in $opciones){
-  $ip=$p.IPs[0]
-  $v=@($tiempos[$ip]|Where-Object {$_ -ge 0}|Sort-Object)
-  $med=if($v.Count){($v[[int][math]::Floor(($v.Count-1)/2)]+$v[[int][math]::Floor($v.Count/2)])/2}else{[double]::MaxValue}
-  [pscustomobject]@{Id=$p.Id;Nombre=$p.Nombre;Servidor=$ip;OK=$v.Count;Ms=$med}
- }
- $orden=@($resultados|Sort-Object @{Expression='OK';Descending=$true},Ms,@{Expression={$_.Nombre -ne 'Actual'}})
- Linea 'DNS  /  MEDIANA DE CONSULTAS'
+ $orden=@(Puntuar-Dns $opciones $tiempos $dominios.Count|Sort-Object @{Expression='Exito';Descending=$true},Costo)
+ Linea 'DNS  /  TIEMPO EN MS'
+ Write-Host '   #  Proveedor        OK   Mediana     P90'
  foreach($r in $orden){
-  $valor=if($r.OK){'{0:N1} ms' -f $r.Ms}else{'sin respuesta'}
-  $color=if($r.OK -eq $dominios.Count){'Green'}else{'Yellow'}
-  Write-Host ('  {0}  {1,-11} {2,-16} {3}/5   {4}' -f $r.Id,$r.Nombre,$r.Servidor,$r.OK,$valor) -ForegroundColor $color
+  $val=if($r.OK){'{0,9:N1}{1,8:N1}' -f $r.Mediana,$r.P90}else{'   Sin respuesta'}
+  $color=if($r.Exito -eq 1){'Green'}else{'Yellow'}
+  Write-Host ('  {0,2}  {1,-14}{2,5}{3}' -f $r.Id,$r.Nombre,"$($r.OK)/$($r.Total)",$val) -ForegroundColor $color
  }
- $mejor=$orden[0]
- if($mejor.OK -ne $dominios.Count){Aviso 'Ningún servidor respondió a todo. Repetí antes de cambiar.'}
- elseif($mejor.Nombre -eq 'Actual'){Titulo 'Tu DNS actual está entre los más rápidos. Podés mantenerlo.'}
- else{Titulo "Mejor muestra: $($mejor.Nombre)  ·  opción $($mejor.Id)"}
- Write-Host '  Solo se comparan los primarios. La caché puede influir.'
- Write-Host '  Resolver nombres más rápido no garantiza menos latencia en juegos.'
+ $mejor=Elegir-Dns $orden
+ if(!$mejor){Aviso 'Ningún perfil respondió a todo. Repetí antes de cambiar.'}
+ elseif($mejor.Id -eq '—'){Titulo "Recomendación para $($cfg.Nombre): mantené tu DNS actual."}
+ else{
+  Titulo "Recomendado para $($cfg.Nombre): $($mejor.Nombre)  ·  opción $($mejor.Id)"
+  Write-Host "  $($mejor.Nota). Para aplicarlo, elegí su número en el menú DNS."
+ }
+ Write-Host '  Se priorizan respuestas completas y luego mediana y P90.'
+ Write-Host '  La caché influye. El DNS no mide la señal ni el ping de un juego.'
+}
+function Recomendar-Wifi {
+ Clear-Host
+ Cabecera 'DNS para Wi-Fi'
+ $wifi=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object {
+  $_.NetworkInterfaceType -eq 'Wireless80211' -and $_.OperationalStatus -eq 'Up' -and $_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)
+ })
+ if(!$wifi.Count){Aviso 'No hay Wi-Fi activo. Conectate a la red que querés medir o usá 8 → 7 para Ethernet.';return}
+ $idx=0
+ if($wifi.Count -gt 1){
+  for($j=0;$j -lt $wifi.Count;$j++){Write-Host "  $($j+1)  $($wifi[$j].Name)"}
+  $k=Preguntar 'Placa Wi-Fi (Enter cancela)'
+  if($k -notmatch '^[1-9]\d{0,3}$' -or [int]$k -gt $wifi.Count){return}
+  $idx=[int]$k-1
+ }
+ $cfg=Estado-Dns $wifi[$idx]
+ Comparar-Dns $cfg
 }
 function Validar-IPs($valores){
  if(!$valores.Count){throw 'Falta una dirección IPv4.'}
@@ -180,13 +241,16 @@ function Panel-Dns {
   if($v6){Write-Host "  IPv6 sin cambios  ·  $($v6 -join ' / ')"}
   Write-Host ''
   Linea 'ELEGÍ UN PROVEEDOR'
-  foreach($p in $perfiles){Atajo $p.Id ('{0,-11} {1,-30} {2}' -f $p.Nombre,($p.IPs -join ' / '),$p.Nota)}
+  foreach($p in $perfiles){
+   $label=if((Ancho) -ge 74){'{0,-14} {1,-32} {2}' -f $p.Nombre,($p.IPs -join ' / '),$p.Nota}else{"$($p.Nombre) · $($p.Nota)"}
+   Atajo $p.Id.PadLeft(2) $label
+  }
   Atajo 4 'Ingresar servidores IPv4 propios'
   Atajo 5 'Volver a DNS automático (DHCP)'
   Atajo 6 'Restaurar el primer respaldo de esta placa' Yellow
   Write-Host ''
   Linea 'HERRAMIENTAS' Magenta
-  Atajo 7 'Comparar DNS y recomendar uno' Magenta
+  Atajo 7 'Recomendar DNS para esta conexión' Magenta
   Atajo 8 'Vaciar la caché DNS de Windows' Magenta
   Atajo 9 'Elegir otra placa de red' Magenta
   Write-Host '  0  Volver'
@@ -203,7 +267,7 @@ function Panel-Dns {
      $k=Preguntar 'Placa (Enter cancela)'
      if($k -match '^[1-9]\d{0,3}$' -and [int]$k -le $placas.Count){$otra=$placas[([int]$k-1)];$null=Estado-Dns $otra;$nic=$otra}
     }
-    default{if($op -match '^[1-6]$'){Cambiar-Dns $nic $cfg $op}else{Aviso 'Opción inválida.'}}
+    default{if($op -in $perfiles.Id -or $op -in '4','5','6'){Cambiar-Dns $nic $cfg $op}else{Aviso 'Opción inválida.'}}
    }
   }catch{Aviso $_.Exception.GetBaseException().Message}
   $null=Read-Host '  Enter para seguir'
@@ -320,6 +384,7 @@ function Inicio {
  Atajo 2 'Ver consumo por aplicación'
  Atajo 5 'Consultar reglas de tráfico'
  Atajo 8 'DNS · Comparar, cambiar o restaurar' Green
+ Atajo W 'Recomendar DNS para Wi-Fi' Green
  Atajo 9 'Salud de red y herramientas' Green
  Atajo 10 'Medir latencia bajo carga' Green
  Write-Host ''
@@ -643,6 +708,7 @@ if($Prueba){
  Inicio
  $opcion=Preguntar 'Opción'
  switch($opcion){
+ 'W'{Recomendar-Wifi}
  '8'{Panel-Dns;continue panelPrincipal}
  '9'{Salud;continue panelPrincipal}
  '10'{Prueba-Carga}
