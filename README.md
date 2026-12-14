@@ -23,7 +23,7 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/03283be043d2ddef080635cb4ac6515a188647ce/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/d5c905262f5dfad19d75a30b29a0eca7387da41e/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
@@ -32,7 +32,13 @@ Agregá `-SinMotor` al final de la línea de ejecución para usar solo las funci
 
 ## DNS
 
-Entrá en **8 → 7** para comparar el DNS IPv4 actual y los tres proveedores. Se consultan cinco dominios públicos por servidor primario. Se ordenan por cantidad de respuestas válidas y luego por mediana. La caché y el estado de la red influyen en la prueba.
+Pulsá **W** en el panel principal para obtener una recomendación para tu Wi-Fi. Si hay varias placas inalámbricas conectadas, elegí una. Para Ethernet u otra conexión, entrá en **8 → 7**. Podés cambiar de placa desde **8 → 9**. Si Windows dirige las consultas por otra interfaz, PulsoRed avisa y detiene la comparación.
+
+Se consultan cinco dominios públicos por servidor IPv4, incluidos los secundarios. La prueba envía esos nombres a los proveedores y no utiliza tu historial. Solo se recomiendan perfiles con todas las respuestas válidas. PulsoRed calcula un tiempo ponderado con un 70 % de la mediana y un 30 % del percentil 90, que refleja las respuestas más lentas. Si el actual responde a todo y la mejora no supera el mayor valor entre 3 ms y el 10 % de su tiempo ponderado, sugiere conservarlo.
+
+![Comparación del DNS actual y siete proveedores, con la mediana y el percentil 90](docs/comparativa.png)
+
+Repetí la prueba en distintos momentos. La caché puede favorecer al DNS del router. La recomendación estima tiempos de resolución y no evalúa la calidad de la señal, la privacidad ni la conveniencia de los filtros. Elegir un proveedor requiere confirmación.
 
 ![Menú de servidores DNS, comparación y recuperación](docs/dns.png)
 
@@ -41,6 +47,10 @@ Entrá en **8 → 7** para comparar el DNS IPv4 actual y los tres proveedores. S
 | **1** | [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) · 1.1.1.1 y 1.0.0.1 |
 | **2** | [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using/) · 8.8.8.8 y 8.8.4.4 |
 | **3** | [Quad9](https://docs.quad9.net/services/) · 9.9.9.9 y 149.112.112.112, con bloqueo de amenazas |
+| **10** | [OpenDNS](https://www.opendns.com/setupguide/?device=linksys) · 208.67.222.222 y 208.67.220.220 |
+| **11** | [Control D](https://docs.controld.com/docs/free-dns) · 76.76.2.0 y 76.76.10.0, sin filtros |
+| **12** | [AdGuard](https://adguard-dns.io/en/blog/adguard-dns-new-addresses.html) · 94.140.14.14 y 94.140.15.15, filtra publicidad y rastreadores |
+| **13** | [CleanBrowsing](https://cleanbrowsing.org/filters) · 185.228.168.9 y 185.228.169.9, filtro de seguridad |
 | **4** | Ingresar uno o dos servidores IPv4 propios |
 | **5** | Obtener DNS automáticamente por DHCP |
 | **6** | Restaurar la configuración inicial de la placa |
