@@ -2,7 +2,7 @@
 
 **Diagnóstico de red y control de ancho de banda desde PowerShell.** Compará la respuesta de tu router con la de Internet, identificá las aplicaciones que más tráfico generan y elegí cuáles priorizar en tu PC.
 
-[Inicio rápido](#inicio-rápido) · [Consumo en vivo](#consumo-en-vivo) · [Latencia](#latencia) · [Reglas](#reglas)
+[Inicio rápido](#inicio-rápido) · [DNS](#dns) · [Salud de red](#salud-de-red) · [Consumo en vivo](#consumo-en-vivo) · [Latencia](#latencia) · [Reglas](#reglas)
 
 ![Panel de PulsoRed con el enlace activo y los atajos de monitoreo y prioridades](docs/inicio.png)
 
@@ -23,12 +23,38 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/34c782797d81cb334d0f627a737b97799dd6c76d/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/03283be043d2ddef080635cb4ac6515a188647ce/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
 
 Agregá `-SinMotor` al final de la línea de ejecución para usar solo las funciones de Windows. Para salir, elegí **0** en el panel.
+
+## DNS
+
+Entrá en **8 → 7** para comparar el DNS IPv4 actual y los tres proveedores. Se consultan cinco dominios públicos por servidor primario. Se ordenan por cantidad de respuestas válidas y luego por mediana. La caché y el estado de la red influyen en la prueba.
+
+![Menú de servidores DNS, comparación y recuperación](docs/dns.png)
+
+| Opción dentro de 8 | Función |
+| --- | --- |
+| **1** | [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) · 1.1.1.1 y 1.0.0.1 |
+| **2** | [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using/) · 8.8.8.8 y 8.8.4.4 |
+| **3** | [Quad9](https://docs.quad9.net/services/) · 9.9.9.9 y 149.112.112.112, con bloqueo de amenazas |
+| **4** | Ingresar uno o dos servidores IPv4 propios |
+| **5** | Obtener DNS automáticamente por DHCP |
+| **6** | Restaurar la configuración inicial de la placa |
+| **7** | Comparar servidores sin cambiar la configuración |
+| **8** | Vaciar la caché DNS de Windows |
+| **9** | Seleccionar otra interfaz, por ejemplo Wi-Fi o Ethernet |
+
+Para aplicar un proveedor, iniciá como administrador, elegí **8**, revisá la placa, pulsá el número del proveedor y confirmá con **s**. El primer respaldo queda en `%LOCALAPPDATA%\PulsoRed`. Ante un fallo de verificación, la app intenta recuperar la configuración inmediatamente anterior. IPv6 se conserva. Una VPN, un navegador con DNS seguro o una política de empresa pueden usar otros servidores. Cambiar DNS puede afectar los nombres internos y no garantiza un ping más bajo.
+
+## Salud de red
+
+**9** muestra la placa, el enlace, la MTU, DHCP, los errores y descartes acumulados. Comprueba la respuesta del router, Internet y DNS. Desde allí podés abrir Conexiones de red, el Monitor de recursos o una traza de hasta diez saltos.
+
+**10** compara la latencia en reposo con la de descarga y subida. Solo tras confirmar transfiere 40 MB de descarga y 12 MB de subida de ceros, más cabeceras, con [Cloudflare](https://github.com/cloudflare/speedtest). Evitá iniciarla durante llamadas, partidas o con datos medidos. Es una estimación breve. Si la demora media aumenta más de 30 ms con suficientes respuestas, propone probar un tope del 90 % de la velocidad observada. No lo aplica automáticamente.
 
 ## Consumo en vivo
 
@@ -50,6 +76,7 @@ Elegí **1** y medí entre 5 y 900 segundos. Para investigar tirones, compará u
 | Verde y amarillo | Se resaltan en amarillo las demoras superiores a 10 ms al router o 50 ms a Internet. Son referencias orientativas. |
 | Guion rojo | La sonda no obtuvo una respuesta válida. El tiempo de espera es de 900 ms. Esto por sí solo no demuestra pérdida de datos de una aplicación. |
 | Mediana y P95 | La mediana refleja la latencia habitual. El 95 % de las respuestas válidas quedó en el P95 o por debajo. |
+| Variación | Promedio de las diferencias absolutas entre respuestas consecutivas válidas, visible en la vista amplia. |
 | Baja y sube | Tráfico de la placa activa en Mbps. La velocidad de enlace del panel corresponde a la conexión local. |
 
 Si sube la latencia al router, revisá primero el cable o la señal Wi-Fi. Si el router sigue estable y ambos destinos externos se demoran, compará esos momentos con el tráfico de la PC y de los otros dispositivos.
