@@ -637,20 +637,20 @@ if($Prueba){
  Medir 3
  return
 }
-while($true){
+:panelPrincipal while($true){
  try{
  Clear-Host
  Inicio
  $opcion=Preguntar 'Opción'
  switch($opcion){
- '8'{Panel-Dns;continue}
- '9'{Salud;continue}
+ '8'{Panel-Dns;continue panelPrincipal}
+ '9'{Salud;continue panelPrincipal}
  '10'{Prueba-Carga}
  '6'{Clear-Host;Cabecera 'Prioridad de Windows';Politica-Windows}
  '7'{Clear-Host;Cabecera 'Retirar regla';Politica-Windows -Quitar}
  '0'{return}
  '1'{$n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)';if(!$n){$n=30};if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'};Medir ([int]$n)}
- '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue}}
+ '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue panelPrincipal}}
  '3'{Clear-Host;Cabecera 'Nuevo grupo';Crear-Regla}
  '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
  '5'{Clear-Host;Cabecera 'Reglas';if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
