@@ -31,6 +31,281 @@ function Atajo($id,$texto,$color='Cyan'){
  Write-Host " $id " -ForegroundColor Black -BackgroundColor $color -NoNewline
  Write-Host "  $texto" -ForegroundColor White
 }
+# Perfiles IPv4. El número del menú es estable aunque cambie el ranking.
+$perfiles=@(
+ [pscustomobject]@{Id='1';Nombre='Cloudflare';IPs=@('1.1.1.1','1.0.0.1');Nota='General'}
+ [pscustomobject]@{Id='2';Nombre='Google';IPs=@('8.8.8.8','8.8.4.4');Nota='General'}
+ [pscustomobject]@{Id='3';Nombre='Quad9';IPs=@('9.9.9.9','149.112.112.112');Nota='Bloqueo de amenazas'}
+)
+function Estado-Dns($nic){
+ $idx=$nic.GetIPProperties().GetIPv4Properties().Index
+ $obj=Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4
+ if(!$obj -or $obj.InterfaceAlias -ne $nic.Name){throw 'La interfaz cambió. Volvé a abrir DNS.'}
+ $guid=([guid]$nic.Id).ToString('B')
+ $reg=Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
+ $auto=[string]::IsNullOrWhiteSpace($reg.NameServer)
+ [pscustomobject]@{Id=$guid;Indice=$idx;Nombre=$nic.Name;Auto=$auto;IPs=@($obj.ServerAddresses|Where-Object {$_});Objeto=$obj}
+}
+function Describir-Dns($cfg){
+ $modo=if($cfg.Auto){'Automático'}else{'Manual'}
+ "$modo  ·  $($cfg.IPs -join '  /  ')"
+}
+function Consultar-Dns($ip,$dominio){
+ $reloj=[Diagnostics.Stopwatch]::StartNew()
+ try{
+  $res=Resolve-DnsName -Name $dominio -Type A -Server $ip -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop
+  $reloj.Stop()
+  if($res|Where-Object {$_.IPAddress -and $_.Type -eq 'A'}){return [math]::Round($reloj.Elapsed.TotalMilliseconds,1)}
+ }catch{}
+ return -1
+}
+function Comparar-Dns($cfg){
+ $opciones=@($perfiles)
+ if($cfg.IPs.Count){$opciones=@([pscustomobject]@{Id='—';Nombre='Actual';IPs=$cfg.IPs})+$opciones}
+ $dominios='example.com.','www.microsoft.com.','github.com.','www.wikipedia.org.','www.mozilla.org.'
+ $tiempos=@{}
+ $lista=@($opciones | ForEach-Object {$_.IPs[0]} | Select-Object -Unique)
+ foreach($ip in $lista){$tiempos[$ip]=@()}
+ $null=Consultar-Dns $lista[0] 'example.com.'
+ foreach($d in $dominios){
+  Tramo '  ·  ' Cyan;Write-Host $d
+  foreach($ip in ($lista|Get-Random -Count $lista.Count)){$tiempos[$ip]+=(Consultar-Dns $ip $d)}
+ }
+ $resultados=foreach($p in $opciones){
+  $ip=$p.IPs[0]
+  $v=@($tiempos[$ip]|Where-Object {$_ -ge 0}|Sort-Object)
+  $med=if($v.Count){($v[[int][math]::Floor(($v.Count-1)/2)]+$v[[int][math]::Floor($v.Count/2)])/2}else{[double]::MaxValue}
+  [pscustomobject]@{Id=$p.Id;Nombre=$p.Nombre;Servidor=$ip;OK=$v.Count;Ms=$med}
+ }
+ $orden=@($resultados|Sort-Object @{Expression='OK';Descending=$true},Ms,@{Expression={$_.Nombre -ne 'Actual'}})
+ Linea 'DNS  /  MEDIANA DE CONSULTAS'
+ foreach($r in $orden){
+  $valor=if($r.OK){'{0:N1} ms' -f $r.Ms}else{'sin respuesta'}
+  $color=if($r.OK -eq $dominios.Count){'Green'}else{'Yellow'}
+  Write-Host ('  {0}  {1,-11} {2,-16} {3}/5   {4}' -f $r.Id,$r.Nombre,$r.Servidor,$r.OK,$valor) -ForegroundColor $color
+ }
+ $mejor=$orden[0]
+ if($mejor.OK -ne $dominios.Count){Aviso 'Ningún servidor respondió a todo. Repetí antes de cambiar.'}
+ elseif($mejor.Nombre -eq 'Actual'){Titulo 'Tu DNS actual está entre los más rápidos. Podés mantenerlo.'}
+ else{Titulo "Mejor muestra: $($mejor.Nombre)  ·  opción $($mejor.Id)"}
+ Write-Host '  Solo se comparan los primarios. La caché puede influir.'
+ Write-Host '  Resolver nombres más rápido no garantiza menos latencia en juegos.'
+}
+function Validar-IPs($valores){
+ if(!$valores.Count){throw 'Falta una dirección IPv4.'}
+ foreach($v in $valores){
+  $ip=$null
+  if($v -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or ![ipaddress]::TryParse($v,[ref]$ip) -or $ip.ToString() -ne $v -or $ip.GetAddressBytes()[0] -eq 0 -or $ip.GetAddressBytes()[0] -ge 224){throw "IPv4 inválida: $v"}
+ }
+ if(@($valores|Select-Object -Unique).Count -ne $valores.Count){throw 'Los servidores deben ser distintos.'}
+}
+function Aplicar-Dns($nic,$destino){
+ $actual=Estado-Dns $nic
+ if($destino.Id -ne $actual.Id){throw 'El respaldo pertenece a otra placa.'}
+ if($destino.Auto){Set-DnsClientServerAddress -InputObject $actual.Objeto -ResetServerAddresses -ErrorAction Stop}
+ else{
+  Validar-IPs $destino.IPs
+  Set-DnsClientServerAddress -InputObject $actual.Objeto -ServerAddresses ([string[]]$destino.IPs) -ErrorAction Stop
+ }
+ $nuevo=Estado-Dns $nic
+ if($nuevo.Auto -ne $destino.Auto -or (!$destino.Auto -and ($nuevo.IPs -join ',') -ne ($destino.IPs -join ','))){throw 'Windows no confirmó el ajuste solicitado.'}
+}
+function Cambiar-Dns($nic,$cfg,$op){
+ if(!$admin){throw 'Para cambiar DNS, ejecutá PowerShell como administrador.'}
+ $archivo=Join-Path $env:LOCALAPPDATA ("PulsoRed\dns-"+$cfg.Id+'.json')
+ $destino=[pscustomobject]@{Id=$cfg.Id;Auto=($op -eq '5');IPs=@()}
+ switch($op){
+  '4'{
+   $dos=Preguntar 'DNS IPv4 principal y opcional secundario, separados por coma'
+   $destino.IPs=@($dos -split '\s*,\s*')
+   if($destino.IPs.Count -gt 2){throw 'Elegí hasta dos servidores.'}
+  }
+  '6'{
+   if(!(Test-Path -LiteralPath $archivo)){throw 'Todavía no hay un respaldo de esta placa.'}
+   $destino=Get-Content -LiteralPath $archivo -Raw -Encoding UTF8|ConvertFrom-Json
+   if($destino.Id -ne $cfg.Id -or $destino.Auto -isnot [bool]){throw 'Respaldo inválido.'}
+  }
+  '5'{}
+  default{
+   $perfil=$perfiles|Where-Object Id -eq $op
+   if(!$perfil){throw 'Perfil inexistente.'}
+   $destino.IPs=$perfil.IPs
+  }
+ }
+ if(!$destino.Auto){Validar-IPs $destino.IPs}
+ Titulo "$($cfg.Nombre)  /  DNS IPv4"
+ Write-Host "  Antes    $(Describir-Dns $cfg)"
+ Write-Host "  Después  $(Describir-Dns $destino)"
+ Aviso 'El proveedor elegido podrá recibir consultas DNS. Puede afectar nombres internos y VPN.'
+ Write-Host '  Se conserva IPv6. El cambio de Windows persiste al salir.'
+ if((Preguntar '¿Aplicar y verificar? [s/N]') -ne 's'){return}
+ if($op -notin '5','6'){
+  foreach($ip in $destino.IPs){
+   if((Consultar-Dns $ip 'example.com.') -lt 0 -and (Consultar-Dns $ip 'www.microsoft.com.') -lt 0){throw "$ip no respondió. Se conserva la configuración."}
+  }
+ }
+ $antes=Estado-Dns $nic
+ if((Describir-Dns $antes) -ne (Describir-Dns $cfg)){throw 'La configuración cambió. Revisala de nuevo.'}
+ if(!(Test-Path -LiteralPath $archivo)){
+  $null=New-Item -ItemType Directory -Path (Split-Path $archivo) -Force
+  $copia=[pscustomobject]@{Id=$cfg.Id;Auto=$cfg.Auto;IPs=$cfg.IPs}
+  $copia|ConvertTo-Json|Out-File -LiteralPath $archivo -Encoding UTF8 -NoClobber
+ }
+ try{
+  Aplicar-Dns $nic $destino
+  $final=Estado-Dns $nic
+  if($op -ne '6'){
+   $ok=$false
+   foreach($ip in $final.IPs){if((Consultar-Dns $ip 'example.com.') -ge 0 -or (Consultar-Dns $ip 'www.microsoft.com.') -ge 0){$ok=$true;break}}
+   if(!$ok){throw 'No hubo resolución de prueba.'}
+  }
+ }catch{
+  $motivo=$_.Exception.Message
+  try{Aplicar-Dns $nic $antes}catch{throw "Falló la recuperación. Revisá DNS en Windows. Respaldo: $archivo"}
+  throw "$motivo Se restauró el estado anterior."
+ }
+ Titulo "Configuración verificada · $(Describir-Dns $final)"
+}
+function Panel-Dns {
+ try{$nic=(Ruta).nic}catch{
+  $nic=[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object {$_.NetworkInterfaceType -in 'Ethernet','Wireless80211' -and $_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)}|Select-Object -First 1
+  if(!$nic){throw 'No se encontró una interfaz IPv4.'}
+ }
+ while($true){
+  Clear-Host
+  Cabecera 'DNS'
+  $cfg=Estado-Dns $nic
+  Titulo "$($nic.Name)  ·  IPv4  ·  $(Describir-Dns $cfg)"
+  $v6=(Get-DnsClientServerAddress -InterfaceIndex $cfg.Indice -AddressFamily IPv6).ServerAddresses
+  if($v6){Write-Host "  IPv6 sin cambios  ·  $($v6 -join ' / ')"}
+  Write-Host ''
+  Linea 'ELEGÍ UN PROVEEDOR'
+  foreach($p in $perfiles){Atajo $p.Id ('{0,-11} {1,-30} {2}' -f $p.Nombre,($p.IPs -join ' / '),$p.Nota)}
+  Atajo 4 'Ingresar servidores IPv4 propios'
+  Atajo 5 'Volver a DNS automático (DHCP)'
+  Atajo 6 'Restaurar el primer respaldo de esta placa' Yellow
+  Write-Host ''
+  Linea 'HERRAMIENTAS' Magenta
+  Atajo 7 'Comparar DNS y recomendar uno' Magenta
+  Atajo 8 'Vaciar la caché DNS de Windows' Magenta
+  Atajo 9 'Elegir otra placa de red' Magenta
+  Write-Host '  0  Volver'
+  if(!$admin){Aviso 'Para editar, abrí PowerShell como administrador.'}
+  $op=Preguntar 'Opción DNS'
+  try{
+   switch($op){
+    '0'{return}
+    '7'{Comparar-Dns $cfg}
+    '8'{if((Preguntar '¿Vaciar la caché DNS de esta PC? [s/N]') -eq 's'){Clear-DnsClientCache;Titulo 'Caché vaciada.'}}
+    '9'{
+     $placas=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object {$_.NetworkInterfaceType -ne 'Loopback' -and $_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)})
+     for($j=0;$j -lt $placas.Count;$j++){Write-Host "  $($j+1)  $($placas[$j].Name)  $($placas[$j].OperationalStatus)"}
+     $k=Preguntar 'Placa (Enter cancela)'
+     if($k -match '^[1-9]\d{0,3}$' -and [int]$k -le $placas.Count){$otra=$placas[([int]$k-1)];$null=Estado-Dns $otra;$nic=$otra}
+    }
+    default{if($op -match '^[1-6]$'){Cambiar-Dns $nic $cfg $op}else{Aviso 'Opción inválida.'}}
+   }
+  }catch{Aviso $_.Exception.GetBaseException().Message}
+  $null=Read-Host '  Enter para seguir'
+ }
+}
+function Prueba-Carga {
+ Clear-Host
+ Cabecera 'Latencia bajo carga'
+ $red=Ruta
+ Aviso 'Puede causar tirones. Evitá hacerla en partidas o llamadas.'
+ Write-Host '  Cloudflare · 40 MB de descarga y 12 MB de subida de ceros, más cabeceras.'
+ Write-Host '  El tráfico cuenta para tu plan. La prueba no cambia las reglas.'
+ if((Preguntar '¿Empezar la prueba? [s/N]') -ne 's'){return}
+ Add-Type -AssemblyName System.Net.Http
+ $handler=[Net.Http.HttpClientHandler]::new()
+ $handler.AllowAutoRedirect=$false
+ $cliente=[Net.Http.HttpClient]::new($handler)
+ $cliente.Timeout=[timespan]::FromSeconds(25)
+ $p=[Net.NetworkInformation.Ping]::new()
+ $base=$null
+ try{
+  foreach($fase in 'Reposo','Descarga','Subida'){
+   Tramo ('  '+$fase.PadRight(11)) Cyan
+   $datos=@();$total=0;$tareas=@();$fallos=0
+   $reloj=[Diagnostics.Stopwatch]::StartNew()
+   if($fase -ne 'Reposo'){
+    $tareas=foreach($i in 1..2){
+     if($fase -eq 'Descarga'){
+      $cliente.GetAsync("https://speed.cloudflare.com/__down?bytes=20000000&test=$i")
+     }else{
+      $cliente.PostAsync('https://speed.cloudflare.com/__up',[Net.Http.ByteArrayContent]::new([byte[]]::new(6000000)))
+     }
+    }
+   }
+   do{
+    try{$r=$p.Send('1.1.1.1',900);if($r.Status -eq 'Success'){$datos+=$r.RoundtripTime}else{$fallos++}}catch{$fallos++}
+    Start-Sleep -Milliseconds 75
+    $seguir=if($fase -eq 'Reposo'){$reloj.ElapsedMilliseconds -lt 2200}else{@($tareas|Where-Object {!$_.IsCompleted}).Count -gt 0}
+   }while($seguir -and $reloj.Elapsed.TotalSeconds -lt 27)
+   $reloj.Stop()
+   foreach($t in $tareas){
+    if($t.Status -ne 'RanToCompletion' -or !$t.Result.IsSuccessStatusCode){throw 'Cloudflare no completó la transferencia. Reintentá más tarde.'}
+    try{
+     if($fase -eq 'Descarga'){$total+=$t.Result.Content.ReadAsByteArrayAsync().Result.Length}else{$total+=6000000}
+    }finally{$t.Result.Dispose()}
+   }
+   if($fase -eq 'Descarga' -and $total -ne 40000000){throw 'Descarga incompleta.'}
+   if($total){$vel=$total*8/1e6/$reloj.Elapsed.TotalSeconds;Tramo ('{0,7:N1} Mbps   ' -f $vel) White}
+   if(!$datos.Count){Aviso 'Sin respuestas ICMP. No se puede estimar la latencia.';if(!$total){return};continue}
+   $media=($datos|Measure-Object -Average).Average
+   if(!$total){$base=$media}
+   $delta=$media-$base
+   $color=if($delta -gt 30 -or $fallos){'Yellow'}else{'Green'}
+   Write-Host ('Media {0:N0} ms  ({1:+0;-0;0} ms)  Fallos {2}/{3}' -f $media,$delta,$fallos,($datos.Count+$fallos)) -ForegroundColor $color
+   if($datos.Count -lt 5){Aviso 'Muy pocas muestras. Repetí antes de decidir.'}
+   elseif($delta -gt 30 -and $total -and !$fallos){
+    $sugerido=[math]::Round($vel*0.9,1)
+    Aviso "Como prueba, usá $sugerido Mbps de $($fase.ToLower()) para las apps de fondo (90 % de esta muestra)."
+   }elseif($fallos){Aviso 'Hay respuestas faltantes. Repetí antes de ajustar los límites.'}
+   Start-Sleep -Milliseconds 800
+  }
+  Write-Host '  Estimación breve frente a 1.1.1.1. No equivale a la nota de Waveform.'
+ }finally{$p.Dispose();$cliente.Dispose()}
+}
+function Salud {
+ Clear-Host
+ Cabecera 'Estado de la red'
+ $red=Ruta
+ $nic=$red.nic
+ $cfg=Estado-Dns $nic
+ $ip=Get-NetIPInterface -InterfaceIndex $cfg.Indice -AddressFamily IPv4
+ $stats=$nic.GetIPv4Statistics()
+ $errores=$stats.IncomingPacketsWithErrors+$stats.OutgoingPacketsWithErrors
+ $descartes=$stats.IncomingPacketsDiscarded+$stats.OutgoingPacketsDiscarded
+ Write-Host "  $($nic.Description)"
+ Write-Host "  MTU $($ip.NlMtu)  ·  DHCP $($ip.Dhcp)  ·  Métrica $($ip.InterfaceMetric)"
+ Write-Host "  DNS IPv4  $(Describir-Dns $cfg)"
+ Write-Host "  Contadores acumulados  ·  Errores $errores  ·  Descartes $descartes"
+ if($errores -or $descartes){Aviso 'Repetí la revisión. Si aumentan los errores, revisá el cable o la señal.'}
+ Linea 'CONECTIVIDAD'
+ foreach($h in @($red.gw,'1.1.1.1','8.8.8.8')){
+  $p=[Net.NetworkInformation.Ping]::new()
+  try{$r=$p.Send($h,1000);if($r.Status -eq 'Success'){Titulo "$h   $($r.RoundtripTime) ms"}else{Aviso "$h  $($r.Status)"}}catch{Aviso "$h sin respuesta"}finally{$p.Dispose()}
+ }
+ foreach($servidor in $cfg.IPs){
+  $ms=Consultar-Dns $servidor 'example.com.'
+  if($ms -lt 0){Aviso "DNS $servidor sin respuesta. Probá 8 → 7."}else{Titulo "DNS $servidor   $ms ms"}
+ }
+ if($nic.NetworkInterfaceType -eq 'Wireless80211'){
+  Write-Host '  Si la señal fluctúa, compará las mediciones cerca del router.'
+ }else{Write-Host '  La velocidad de enlace local no mide la velocidad de Internet.'}
+ Linea 'HERRAMIENTAS DE WINDOWS'
+ Atajo 1 'Abrir conexiones de red'
+ Atajo 2 'Abrir el Monitor de recursos'
+ Atajo 3 'Ver ruta hasta Cloudflare (máximo 10 saltos)'
+ Write-Host '  0  Volver'
+ switch(Preguntar 'Opción'){
+  '1'{Start-Process -FilePath "$env:windir\System32\control.exe" -ArgumentList 'ncpa.cpl' -WindowStyle Normal}
+  '2'{Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal}
+  '3'{tracert.exe -d -h 10 -w 600 1.1.1.1;Aviso 'Un salto sin respuesta puede filtrar ICMP. Revisá el destino final.';$null=Read-Host '  Enter para volver'}
+ }
+}
 function Inicio {
  Cabecera 'Panel principal'
  try{$null=Ruta}catch{Aviso $_.Exception.Message}
@@ -44,6 +319,9 @@ function Inicio {
  Atajo 1 'Analizar conexión y latencia'
  Atajo 2 'Ver consumo por aplicación'
  Atajo 5 'Consultar reglas de tráfico'
+ Atajo 8 'DNS · Comparar, cambiar o restaurar' Green
+ Atajo 9 'Salud de red y herramientas' Green
+ Atajo 10 'Medir latencia bajo carga' Green
  Write-Host ''
  Linea 'PRIORIDADES Y LÍMITES' Magenta
  if($svc){
@@ -173,25 +451,36 @@ function Medir([int]$n){
  }finally{foreach($p in $ping){$p.Dispose()}}
  Write-Host ''
  Linea 'RESUMEN  /  ms'
- if($compacto){Titulo 'Destino     Med   P95   Máx  Fallos'}else{Titulo 'Destino      Mediana     P95      Máx    Sin respuesta'}
+ if($compacto){Titulo 'Destino     Med   P95   Máx  Fallos'}else{Titulo 'Destino      Mediana     P95      Máx   Variación  Fallos'}
  foreach($key in 'Router','Cloudflare','Google'){
  $v=@($m | ForEach-Object {$_.$key} | Where-Object {$_ -ge 0}|Sort-Object)
  if(!$v.Count){Aviso "$key sin respuestas";continue}
  $format=if($compacto){'  {0,-10} {1,4} {2,5} {3,5}'}else{'  {0,-12} {1,8} {2,7} {3,8}'}
  Tramo ($format -f $key,$v[[math]::Floor($v.Count/2)],$v[([math]::Ceiling($v.Count*.95)-1)],$v[-1]) White
  $color=if($v.Count -lt $n){'Yellow'}else{'Green'}
- $format=if($compacto){'{0,5}/{1}'}else{'{0,11}/{1}'}
+ if(!$compacto){
+  $dif=0.0;$pares=0
+  for($j=1;$j -lt $m.Count;$j++){
+   if($m[$j].$key -ge 0 -and $m[$j-1].$key -ge 0){$dif+=[math]::Abs($m[$j].$key-$m[$j-1].$key);$pares++}
+  }
+  $jitter=if($pares){'{0,11:N1}' -f ($dif/$pares)}else{'          —'}
+  Tramo $jitter Cyan
+ }
+ $format=if($compacto){'{0,5}/{1}'}else{'{0,6}/{1}'}
  Write-Host ($format -f ($n-$v.Count),$n) -ForegroundColor $color
  }
  Write-Host ''
  Linea 'LECTURA DE LA RED' Magenta
+ if(!$compacto){Write-Host '  Variación = cambio medio entre respuestas consecutivas.' -ForegroundColor Gray}
  $local=@($m|Where-Object {$_.Router -lt 0 -or $_.Router -gt 10}).Count
  $ext=@($m|Where-Object {($_.Cloudflare -gt 50 -or $_.Cloudflare -lt 0) -and ($_.Google -gt 50 -or $_.Google -lt 0) -and $_.Router -in (0..10)})
  $busy=@($ext|Where-Object {$_.SubeMbps -ge 20 -or $_.BajaMbps -ge 300}).Count
  if($local){Aviso "$local muestras con demora local o sin respuesta. Revisá señal, cable y carga del router."}
  if($ext.Count){Aviso "$($ext.Count) picos o fallos simultáneos fuera de la red local. $busy coincidieron con tráfico alto de la PC."
  if($busy){Aviso 'Probá prioridad alta para tu aplicación principal y baja para las descargas.'}else{Aviso 'Antes de bajar los límites, revisá otros dispositivos y la conexión de tu proveedor.'}}
- if(!$local -and !$ext.Count){Titulo 'Sin picos simultáneos. Mantené los ajustes actuales.'}
+ $aislados=@($m|Where-Object {$_.Cloudflare -lt 0 -or $_.Google -lt 0 -or $_.Cloudflare -gt 50 -or $_.Google -gt 50}).Count
+ if(!$ext.Count -and $aislados){Aviso "Hubo $aislados muestras con demora o fallo externo. Compará otra vez."}
+ if(!$local -and !$aislados){Titulo 'Sin picos simultáneos. Mantené los ajustes actuales.'}
  $top=$tot.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
  if($top.Value -gt 0){Titulo "Mayor subida acumulada: $($top.Key)"}
  if($Prueba -or (Preguntar '¿Guardar CSV en tu carpeta de usuario? [s/N]') -ne 's'){return}
@@ -354,6 +643,9 @@ while($true){
  Inicio
  $opcion=Preguntar 'Opción'
  switch($opcion){
+ '8'{Panel-Dns;continue}
+ '9'{Salud;continue}
+ '10'{Prueba-Carga}
  '6'{Clear-Host;Cabecera 'Prioridad de Windows';Politica-Windows}
  '7'{Clear-Host;Cabecera 'Retirar regla';Politica-Windows -Quitar}
  '0'{return}
