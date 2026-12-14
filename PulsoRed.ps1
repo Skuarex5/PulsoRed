@@ -207,7 +207,11 @@ function Politica-Windows([switch]$Quitar){
 }
 if(!$SinMotor -and (Test-Path 'C:\Program Files\Locktime Software\NetLimiter\NetLimiter.dll')){
  try{
-$dir='C:\Program Files\Locktime Software\NetLimiter';$a=[Reflection.Assembly]::LoadFrom("$dir\NetLimiter.dll"); $svc=New-Object NetLimiter.Service.NLClient; Add-Type -TypeDefinition @"
+$dir='C:\Program Files\Locktime Software\NetLimiter'
+$a=[Reflection.Assembly]::LoadFrom("$dir\NetLimiter.dll")
+$svc=New-Object NetLimiter.Service.NLClient
+if(!('PulsoResolve' -as [type])){
+Add-Type -TypeDefinition @"
 using System;
 using System.Reflection;
 using System.IO;
@@ -221,6 +225,7 @@ public class PulsoResolve {
 }
 "@
 [PulsoResolve]::Init()
+}
 $svc.Connect()
 
  }catch{$svc=$null;Aviso "Modo diagnóstico. $($_.Exception.GetBaseException().Message)"}
