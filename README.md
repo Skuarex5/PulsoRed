@@ -1,8 +1,8 @@
-# PulsoRed
+# PulsoRed 2.0
 
 **Diagnóstico de red y control de ancho de banda desde PowerShell.** Compará la respuesta de tu router con la de Internet, identificá las aplicaciones que más tráfico generan y elegí cuáles priorizar en tu PC.
 
-[Inicio rápido](#inicio-rápido) · [DNS](#dns) · [Salud de red](#salud-de-red) · [Consumo en vivo](#consumo-en-vivo) · [Latencia](#latencia) · [Reglas](#reglas)
+[Inicio rápido](#inicio-rápido) · [Perfiles](#perfiles) · [Diagnóstico](#diagnóstico) · [DNS](#dns) · [Salud de red](#salud-de-red) · [Consumo en vivo](#consumo-en-vivo) · [Latencia](#latencia) · [Reglas](#reglas)
 
 ![Panel de PulsoRed con el enlace activo y los atajos de monitoreo y prioridades](docs/inicio.png)
 
@@ -23,12 +23,39 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/d5c905262f5dfad19d75a30b29a0eca7387da41e/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/4932fa182e3021aae643eb365d2de899d7eb974d/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
 
 Agregá `-SinMotor` al final de la línea de ejecución para usar solo las funciones de Windows. Para salir, elegí **0** en el panel.
+
+## Perfiles
+
+Para empezar, elegí **11**. PulsoRed toma una muestra de 15 segundos con el tráfico que ya tenés, busca señales de congestión y muestra recomendaciones. Con NetLimiter podés pasar a elegir un perfil. Para comparar resultados, repetí la medición con **1** y abrí **18**.
+
+![Selector de los seis perfiles temporales](docs/perfiles.png)
+
+**12** abre Gaming, **13** abre Competitivo y **14** muestra los seis perfiles. Requieren NetLimiter 5 con las prioridades habilitadas y una terminal de administrador. Los modos Gaming, Streaming, Trabajo y Descargas sugieren aplicaciones abiertas y dan prioridad alta a las que elijas. Equilibrado usa prioridad normal. Podés seleccionar manualmente un programa aunque no esté entre los sugeridos.
+
+**Competitivo adaptativo** asigna prioridad crítica a las aplicaciones principales y baja a las de fondo. Elegí ambos grupos y escribí los topes compartidos de fondo en Mbps. Un cero deja esa dirección sin limitar. El perfil necesita el limitador de NetLimiter activo.
+
+- El umbral es la segunda respuesta más rápida de las primeras seis sondas a 1.1.1.1, más 30 ms. Se requieren al menos cuatro respuestas.
+- Dos demoras consecutivas con tráfico de fondo de al menos la mitad de un tope activo reducen los topes diez puntos porcentuales, hasta el 50 % del valor inicial. Cuatro respuestas estables recuperan cinco puntos, hasta el 100 %. Una respuesta ausente interrumpe la racha.
+- Estas reglas afectan solo a las aplicaciones seleccionadas en esta PC. El tráfico de otros equipos y las reglas anteriores pueden influir. No se garantiza una reducción del ping.
+
+**Para terminar**, pulsá **Q** en la terminal o esperá el plazo elegido. PulsoRed intenta retirar sus grupos temporales. Si cerraste la ventana de golpe, revisá **5** y retiralos con **4**. Los perfiles duran entre 1 y 180 minutos.
+
+## Diagnóstico
+
+| Opción | Para qué sirve |
+| --- | --- |
+| **1** | Configurar alertas visuales durante la medición. Con NetLimiter, indica qué programa tuvo más tráfico al aparecer las alertas. La coincidencia no demuestra causalidad. |
+| **15** | Contar radios Wi-Fi visibles y estimar el solapamiento de los canales 1, 6 y 11 en 2,4 GHz con ancho de 20 MHz. Requiere una placa Wi-Fi y acceso de Windows a la lista de redes. No mide ocupación real. |
+| **16** | Ver enlace Ethernet, controlador, errores, RSS, moderación de interrupciones y ajustes que expone la placa. Las modificaciones son manuales. |
+| **17** | Probar paquetes IPv4 sin fragmentar hacia Cloudflare y Google, hasta la MTU de la placa o 1500 bytes. No modifica la red. |
+| **18** | Comparar resúmenes de Cloudflare por fecha. Guardarlos en `%LOCALAPPDATA%\PulsoRed\historial.csv` es opcional. |
+| **19** | Revisar y retirar en conjunto reglas identificadas como propias de PulsoRed. Requiere escribir RETIRAR. La restauración de DNS pide confirmación por placa con respaldo. No afecta las reglas anteriores de otros programas. |
 
 ## DNS
 
