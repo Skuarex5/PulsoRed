@@ -1,14 +1,17 @@
-# PulsoRed 2.0
+# PulsoRed
 
-**Diagnóstico de red y control de ancho de banda desde PowerShell.** Compará la respuesta de tu router con la de Internet, identificá las aplicaciones que más tráfico generan y elegí cuáles priorizar en tu PC.
+**Hacé doble clic en `PulsoRed.cmd` y pulsá Enter.** En unos 8 segundos vas a ver cómo está tu conexión. La prueba no cambia nada.
 
-[Inicio rápido](#inicio-rápido) · [Perfiles](#perfiles) · [Diagnóstico](#diagnóstico) · [DNS](#dns) · [Salud de red](#salud-de-red) · [Consumo en vivo](#consumo-en-vivo) · [Latencia](#latencia) · [Reglas](#reglas)
+![Inicio de PulsoRed con cuatro opciones](docs/inicio.png)
 
-![Panel de PulsoRed con el enlace activo y los atajos de monitoreo y prioridades](docs/inicio.png)
+- **2** muestra qué programas usan Internet.
+- **3** permite priorizar un programa. Para usarlo, hacé clic derecho en `PulsoRed.cmd` y elegí **Ejecutar como administrador**.
+- **4** abre todas las herramientas. Con **0** volvés al inicio.
 
-## Inicio rápido
+Dejá `PulsoRed.cmd` y `PulsoRed.ps1` juntos en la misma carpeta.
 
-Abrí **Windows PowerShell 5.1** en Windows 10 u 11. Para consultar y medir alcanza una consola normal. Para editar reglas, abrila como administrador. PulsoRed pide confirmación antes de guardar o quitar una regla.
+<details>
+<summary>Abrir desde PowerShell o GitHub</summary>
 
 ### Desde la carpeta del proyecto
 
@@ -23,12 +26,21 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/6c86be77bb33acb1e952662df161bf2d7e5b0e88/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/7abf9f5741f92e8c28c477950297b453de90370b/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
 
 Agregá `-SinMotor` al final de la línea de ejecución para usar solo las funciones de Windows. Para salir, elegí **0** en el panel.
+
+</details>
+
+<details>
+<summary>Guía de opciones avanzadas</summary>
+
+Elegí **4** en el inicio. Los números de esta sección corresponden al menú avanzado.
+
+![Herramientas avanzadas](docs/avanzadas.png)
 
 ## Perfiles
 
@@ -59,7 +71,7 @@ Para empezar, elegí **11**. PulsoRed toma una muestra de 15 segundos con el tr�
 
 ## DNS
 
-Pulsá **W** en el panel principal para obtener una recomendación para tu Wi-Fi. Si hay varias placas inalámbricas conectadas, elegí una. Para Ethernet u otra conexión, entrá en **8 → 7**. Podés cambiar de placa desde **8 → 9**. Si Windows dirige las consultas por otra interfaz, PulsoRed avisa y detiene la comparación.
+Pulsá **W** en el menú avanzado para obtener una recomendación para tu Wi-Fi. Si hay varias placas inalámbricas conectadas, elegí una. Para Ethernet u otra conexión, entrá en **8 → 7**. Podés cambiar de placa desde **8 → 9**. Si Windows dirige las consultas por otra interfaz, PulsoRed avisa y detiene la comparación.
 
 Se consultan cinco dominios públicos por servidor IPv4, incluidos los secundarios. La prueba envía esos nombres a los proveedores y no utiliza tu historial. Solo se recomiendan perfiles con todas las respuestas válidas. PulsoRed calcula un tiempo ponderado con un 70 % de la mediana y un 30 % del percentil 90, que refleja las respuestas más lentas. Si el actual responde a todo y la mejora no supera el mayor valor entre 3 ms y el 10 % de su tiempo ponderado, sugiere conservarlo.
 
@@ -133,3 +145,5 @@ Las reglas persisten después de salir. El marcado DSCP depende de que la red lo
 ---
 
 Las imágenes se renderizaron a partir de la salida de PowerShell durante una ejecución real. Los tonos dependen del tema de la terminal. Para ver las barras y todos los encabezados, usá una ventana de al menos 80 columnas con una fuente monoespaciada como Consolas.
+
+</details>
