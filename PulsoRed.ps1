@@ -549,12 +549,14 @@ function Perfil([string]$op){
   for($j=0;$j -lt $perfilesApp.Count;$j++){Atajo ($j+1) $perfilesApp[$j].Nombre}
   $op=Preguntar 'Perfil (Enter cancela)'
  }
+ $simple=$op -eq 'simple'
+ if($simple){$op='1'}
  if($op -notmatch '^[1-6]$'){return}
  $modo=$perfilesApp[([int]$op-1)]
  $apps=@(Aplicaciones)
  if(!$apps.Count){throw 'No hay aplicaciones disponibles.'}
  Tabla $apps
- $patron=$modo.Patron
+ $patron=if($simple){''}else{$modo.Patron}
  $sugeridas=@()
  if($patron){
   $activos=@(Get-Process|ForEach-Object Name)
@@ -582,13 +584,13 @@ function Perfil([string]$op){
  $mins=Preguntar 'Duración de 1 a 180 minutos (Enter para 30)'
  if(!$mins){$mins=30}
  if($mins -notmatch '^\d{1,3}$' -or [int]$mins -notin (1..180)){throw 'Duración inválida.'}
- Titulo "$($modo.Nombre) · $mins min · prioridad $prioridad"
+ if($simple){Titulo "Prioridad alta durante $mins minutos"}else{Titulo "$($modo.Nombre) · $mins min · prioridad $prioridad"}
  $principal|ForEach-Object {Write-Host "  + $_"}
  if($adaptar){
   $fondo|ForEach-Object {Write-Host "  - $_"}
   Aviso "Fondo en prioridad baja. Topes de 50 a 100 % de $down / $up Mbps (0 omite)."
  }
- Aviso 'Las reglas anteriores siguen vigentes. Usá Q para terminar. Si cerrás la ventana, revisá la opción 4.'
+ Aviso 'Las reglas anteriores siguen vigentes. Usá Q para terminar. Si cerrás la ventana, revisá Avanzadas → 4.'
  if((Preguntar '¿Activar este perfil temporal? [s/N]') -ne 's'){return}
  $grupos=@();$pct=100;$estado=@{Pct=100;Malas=0;Buenas=0}
  $ping=[Net.NetworkInformation.Ping]::new()
@@ -630,7 +632,7 @@ function Perfil([string]$op){
  }finally{
   $ping.Dispose()
   foreach($f in $grupos){
-   try{$svc.RemoveFilterDeep($f);Titulo "Retirado $($f.Name)"}catch{Aviso "Revisá $($f.Name) en la opción 4."}
+   try{$svc.RemoveFilterDeep($f);Titulo "Retirado $($f.Name)"}catch{Aviso "Revisá $($f.Name) en Avanzadas → 4."}
   }
  }
 }
@@ -656,7 +658,53 @@ function Restaurar-Red {
  Write-Host '  Solo se revisan reglas de PulsoRed y respaldos DNS de placas presentes.'
 }
 function Inicio {
- Cabecera '2.0  /  Panel principal'
+ Cabecera 'Inicio'
+ Write-Host ''
+ Atajo 1 '¿Cómo está mi conexión?' Green
+ Atajo 2 'Ver qué programas usan Internet'
+ Atajo 3 'Priorizar un programa' Magenta
+ Atajo 4 'Opciones avanzadas' Gray
+ Write-Host ''
+ Tramo '  Enter  ' Green
+ Write-Host 'Prueba rápida       0  Salir'
+}
+function Resumen-Rapido($m){
+ $local=@($m|Where-Object {$_.Router -lt 0 -or $_.Router -gt 10}).Count
+ $fallas=@($m|Where-Object {$_.Cloudflare -lt 0 -or $_.Google -lt 0}).Count
+ $altas=@($m|Where-Object {$_.Cloudflare -gt 50 -or $_.Google -gt 50}).Count
+ $v=@($m|ForEach-Object {$_.Cloudflare;$_.Google}|Where-Object {$_ -ge 0}|Sort-Object)
+ if(!$v.Count){Aviso 'Sin respuesta de Internet. Probá abrir una página y repetí la prueba.';return}
+ $media=$v[[math]::Floor($v.Count/2)]
+ if($local -ge 2){Aviso 'El router respondió con demora o falló. Revisá el cable o la señal Wi-Fi.'}
+ elseif($fallas){Aviso 'Faltaron respuestas. Repetí la prueba antes de cambiar ajustes.'}
+ elseif($altas){Aviso 'Hubo demoras. Pausá las descargas y probá de nuevo.'}
+ elseif($local){Aviso 'Una respuesta del router tardó o falló. Repetí la prueba.'}
+ else{Write-Host '  Conexión estable durante la prueba.' -ForegroundColor Green}
+ Write-Host "  Latencia habitual a Internet: $media ms"
+}
+function Rapida {
+ Clear-Host
+ $net=Ruta -Silencio
+ Titulo "Probando $($net.nic.Name) durante unos 8 segundos…"
+ $dest=@($net.gw,'1.1.1.1','8.8.8.8')
+ $ping=foreach($h in $dest){New-Object Net.NetworkInformation.Ping}
+ try{
+  Tramo '  '
+  $m=foreach($i in 1..8){
+   $sw=[Diagnostics.Stopwatch]::StartNew()
+   $ts=foreach($j in 0..2){$ping[$j].SendPingAsync($dest[$j],900)}
+   $ms=foreach($t in $ts){try{if($t.Result.Status -eq 'Success'){$t.Result.RoundtripTime}else{-1}}catch{-1}}
+   [pscustomobject]@{Router=$ms[0];Cloudflare=$ms[1];Google=$ms[2]}
+   Start-Sleep -Milliseconds ([int][math]::Max(1,1000-$sw.ElapsedMilliseconds))
+   Tramo '■■' Cyan
+  }
+ }finally{foreach($p in $ping){$p.Dispose()}}
+ Write-Host ''
+ Registrar-Medicion $m $net.nic.Name
+ Resumen-Rapido $m
+}
+function Avanzadas {
+ Cabecera 'Opciones avanzadas'
  try{$null=Ruta}catch{Aviso $_.Exception.Message}
  $modo=if($admin){'Administrador'}else{'Consulta'}
  $motor=if($svc){'Windows + NetLimiter'}else{'Windows'}
@@ -691,16 +739,18 @@ function Inicio {
  }
  Write-Host ''
  if(!$admin){Write-Host '  Para editar, abrí PowerShell como administrador.' -ForegroundColor Gray}
- Tramo '  0  Salir' Yellow; Write-Host ''
+ Tramo '  0  Volver' Yellow; Write-Host ''
 }
-function Ruta {
+function Ruta([switch]$Silencio){
  $ruta=Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object {$_.NextHop -ne '0.0.0.0' -and $_.State -ne 'Dead'} | Sort-Object {$_.RouteMetric+$_.InterfaceMetric} | Select-Object -First 1
  if(!$ruta){throw 'No hay puerta de enlace IPv4. Revisá la conexión.'}
  $nic=[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object Name -eq $ruta.InterfaceAlias|Select-Object -First 1
  if(!$nic){throw 'No se encontró la placa activa.'}
+ if(!$Silencio){
  if((Ancho) -lt 61){Titulo ("{0}  ·  {1:N0} Mbps" -f $nic.Name,($nic.Speed/1e6))}else{Titulo ("{0}   /   enlace {1:N0} Mbps   /   router {2}" -f $nic.Name,($nic.Speed/1e6),$ruta.NextHop)}
  if($nic.NetworkInterfaceType -eq 'Wireless80211'){
  netsh.exe wlan show interfaces | Select-String 'Se.al\s+:|Signal\s+:|Canal\s+:|Channel\s+:'|ForEach-Object {Write-Host $_.Line}
+ }
  }
  @{nic=$nic;gw=$ruta.NextHop}
 }
@@ -927,7 +977,7 @@ function Crear-Regla {
  Start-Sleep -Milliseconds 450
  $ok=@($svc.Rules|Where-Object {$_.FilterId -eq $created.Id -and $_.IsActive})
  if($ok.Count -ne $rules.Count){throw 'NetLimiter no confirmó todas las reglas.'}
- Titulo 'Grupo activo. Podés retirarlo desde la opción 4.'
+ Titulo 'Grupo activo. Podés retirarlo desde Avanzadas → 4.'
  }catch{$svc.RemoveFilterDeep($created);throw}
 }
 function Retirar {
@@ -1017,10 +1067,32 @@ if($Prueba){
  Medir 3
  return
 }
+$avanzado=$false
 :panelPrincipal while($true){
  try{
  Clear-Host
- Inicio
+ if(!$avanzado){
+  Inicio
+  $opcion=Preguntar 'Elegí un número'
+  if(!$opcion){$opcion='1'}
+  switch($opcion){
+   '0'{return}
+   '1'{Rapida}
+   '2'{
+    if($svc){Monitor;continue panelPrincipal}
+    Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal
+    Titulo 'En la ventana que se abrió, elegí la pestaña Red.'
+   }
+   '3'{
+    if(!$admin){Aviso 'Cerrá con 0. Hacé clic derecho en PulsoRed.cmd y elegí Ejecutar como administrador.'}
+    elseif($svc -and !$svc.License.IsExpired -and $svc.IsPriorityEnabled){Clear-Host; Perfil 'simple'}
+    else{Clear-Host; Politica-Windows}
+   }
+   '4'{$avanzado=$true;continue panelPrincipal}
+   default{Aviso 'Elegí un número del 0 al 4.'}
+  }
+ }else{
+ Avanzadas
  $opcion=Preguntar 'Opción'
  switch($opcion){
  '11'{Clear-Host;Estudio}
@@ -1038,7 +1110,7 @@ if($Prueba){
  '10'{Prueba-Carga}
  '6'{Clear-Host;Cabecera 'Prioridad de Windows';Politica-Windows}
  '7'{Clear-Host;Cabecera 'Retirar regla';Politica-Windows -Quitar}
- '0'{return}
+ '0'{$avanzado=$false;continue panelPrincipal}
  '1'{
   $n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)'
   if(!$n){$n=30}
@@ -1053,6 +1125,7 @@ if($Prueba){
  '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
  '5'{Clear-Host;Cabecera 'Reglas';if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
  default{Aviso 'Elegí un número del menú.'}
+ }
  }
  }catch{Aviso $_.Exception.GetBaseException().Message}
  $null=Read-Host '  Enter para volver'
