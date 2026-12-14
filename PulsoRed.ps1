@@ -2,15 +2,66 @@
 $ErrorActionPreference='Stop'
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $svc=$null
+function Ancho {
+ $w=try{$Host.UI.RawUI.WindowSize.Width}catch{0}
+ if($w -lt 1){return 78}
+ [math]::Min(84,[math]::Max(24,$w-2))
+}
+function Tramo($texto,$color='Gray'){Write-Host $texto -ForegroundColor $color -NoNewline}
 function Titulo($s){Write-Host "  $s" -ForegroundColor Cyan}
-function Aviso($s){Write-Host "  $s" -ForegroundColor Yellow}
-function Preguntar($s){(Read-Host "  $s").Trim()}
+function Aviso($s){Tramo '  !  ' Yellow; Write-Host $s -ForegroundColor Yellow}
+function Preguntar($s){Tramo '  ›  ' Cyan; (Read-Host $s).Trim()}
+function Linea($nombre,$color='Cyan'){
+ Tramo "  $nombre  " $color
+ Write-Host ('─'*[math]::Max(0,((Ancho)-4-$nombre.Length))) -ForegroundColor DarkGray
+}
+function Cabecera($vista){
+ Write-Host ''
+ if((Ancho) -ge 57){
+  Tramo '      ╭╮      ' Cyan
+  Tramo 'PULSO' White; Tramo 'RED' Cyan
+  Write-Host ('  /  '+$vista) -ForegroundColor Gray
+  Tramo '  ────╯╰╮╭──  ' Cyan
+  Write-Host 'Red y ancho de banda' -ForegroundColor DarkGray
+  Titulo '      ╰╯'
+ }else{Titulo "PULSORED  /  $vista"}
+}
+function Atajo($id,$texto,$color='Cyan'){
+ Tramo '  '
+ Write-Host " $id " -ForegroundColor Black -BackgroundColor $color -NoNewline
+ Write-Host "  $texto" -ForegroundColor White
+}
+function Inicio {
+ Cabecera 'Panel principal'
+ try{$null=Ruta}catch{Aviso $_.Exception.Message}
+ $modo=if($admin){'Administrador'}else{'Consulta'}
+ $motor=if($svc){'Windows + NetLimiter'}else{'Windows'}
+ Tramo "  $modo" Green; Tramo "   ·   $motor" Gray
+ if($svc -and !$svc.License.IsRegistered -and (Ancho) -ge 60){Tramo "   ·   Prueba: $($svc.License.DaysLeft) días" Yellow}
+ Write-Host ''
+ Write-Host ''
+ Linea 'MONITOREO'
+ Atajo 1 'Analizar conexión y latencia'
+ Atajo 2 'Ver consumo por aplicación'
+ Atajo 5 'Consultar reglas de tráfico'
+ Write-Host ''
+ Linea 'PRIORIDADES Y LÍMITES' Magenta
+ if($svc){
+  Atajo 3 'Crear grupo en NetLimiter' Magenta
+  Atajo 4 'Retirar grupo de PulsoRed' Magenta
+ }
+ Atajo 6 'Priorizar o limitar subida en Windows' Magenta
+ Atajo 7 'Retirar regla de Windows' Magenta
+ Write-Host ''
+ if(!$admin){Write-Host '  Para editar, abrí PowerShell como administrador.' -ForegroundColor Gray}
+ Tramo '  0  Salir' Yellow; Write-Host ''
+}
 function Ruta {
  $ruta=Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object {$_.NextHop -ne '0.0.0.0' -and $_.State -ne 'Dead'} | Sort-Object {$_.RouteMetric+$_.InterfaceMetric} | Select-Object -First 1
  if(!$ruta){throw 'No hay puerta de enlace IPv4. Revisá la conexión.'}
  $nic=[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object Name -eq $ruta.InterfaceAlias|Select-Object -First 1
  if(!$nic){throw 'No se encontró la placa activa.'}
- Titulo ("{0}   /   enlace {1:N0} Mbps   /   router {2}" -f $nic.Name,($nic.Speed/1e6),$ruta.NextHop)
+ if((Ancho) -lt 61){Titulo ("{0}  ·  {1:N0} Mbps" -f $nic.Name,($nic.Speed/1e6))}else{Titulo ("{0}   /   enlace {1:N0} Mbps   /   router {2}" -f $nic.Name,($nic.Speed/1e6),$ruta.NextHop)}
  if($nic.NetworkInterfaceType -eq 'Wireless80211'){
  netsh.exe wlan show interfaces | Select-String 'Se.al\s+:|Signal\s+:|Canal\s+:|Channel\s+:'|ForEach-Object {Write-Host $_.Line}
  }
@@ -33,13 +84,53 @@ function Aplicaciones {
  }finally{$l.Dispose()}
 }
 function Tabla($apps){
- Titulo '    PROGRAMA                               BAJA      SUBE   Mbps'
+ $apps=@($apps)
+ $w=Ancho
+ $bar=if($w -ge 67){14}else{0}
+ $col=[math]::Max(9,($w-28-$bar))
+ $max=($apps|ForEach-Object {$_.Baja+$_.Sube}|Measure-Object -Maximum).Maximum
+ Linea 'TRÁFICO  /  Mbps'
+ Tramo ('   #  '+'Programa'.PadRight($col)) Gray
+ Tramo ('↓ Baja'.PadLeft(10)) Cyan
+ Tramo ('↑ Sube'.PadLeft(10)) Magenta
+ if($bar){Tramo '   Actividad' Gray}
+ Write-Host ''
  for($i=0;$i -lt $apps.Count;$i++){
- $x=$apps[$i]
- Write-Host ('  {0,2}  {1,-34} {2,9:N3} {3,9:N3}' -f ($i+1),$x.App,$x.Baja,$x.Sube)
+  $x=$apps[$i]; $nombre=$x.App
+  if($nombre.Length -gt $col){$nombre=$nombre.Substring(0,$col-1)+'…'}
+  Tramo (' {0,3}  ' -f ($i+1)) DarkGray
+  Tramo $nombre.PadRight($col) White
+  Tramo ('{0,10:N3}' -f $x.Baja) Cyan
+  Tramo ('{0,10:N3}' -f $x.Sube) Magenta
+  if($bar){
+   $fill=if($max -gt 0){[int][math]::Ceiling(12*($x.Baja+$x.Sube)/$max)}else{0}
+   Tramo ('   '+('■'*$fill)) Green
+   Tramo ('·'*(12-$fill)) DarkGray
+  }
+  Write-Host ''
  }
+ if(!$apps.Count){Aviso 'Todavía no hay aplicaciones con tráfico visible.'}
+ if($bar){Write-Host '  Barras relativas al programa con más tráfico.' -ForegroundColor Gray}
+}
+function Monitor {
+ $anterior=''
+ do{
+  $limite=[math]::Max(1,[math]::Min(15,($Host.UI.RawUI.WindowSize.Height-13)))
+  $apps=@(Aplicaciones|Select-Object -First $limite)
+  $layout="$($apps.Count)-$(Ancho)-$limite"
+  if($layout -ne $anterior){Clear-Host;$anterior=$layout}
+  else{try{[Console]::SetCursorPosition(0,0)}catch{Clear-Host}}
+  Cabecera 'En vivo'
+  Tabla $apps
+  Write-Host ''
+  Titulo 'Presioná cualquier tecla para volver'
+  Start-Sleep -Milliseconds 1000
+ }until([Console]::KeyAvailable)
+ $null=[Console]::ReadKey($true)
 }
 function Medir([int]$n){
+ Clear-Host
+ Cabecera 'Diagnóstico'
  $net=Ruta
  $dest=@($net.gw,'1.1.1.1','8.8.8.8')
  $ping=foreach($h in $dest){New-Object Net.NetworkInformation.Ping}
@@ -47,7 +138,14 @@ function Medir([int]$n){
  $timer=[Diagnostics.Stopwatch]::StartNew()
  $m=New-Object Collections.ArrayList
  $tot=@{}
- Titulo '   Muestra    Router    Cloudflare    Google      Baja      Sube'
+ Write-Host ''
+ Linea 'EN VIVO  /  ms y Mbps'
+ $compacto=(Ancho) -lt 63
+ if($compacto){Tramo ('{0,4}{1,6}{2,6}{3,6}{4,9}' -f 'N°','LAN','CF','G','↓ Baja') Cyan}else{
+  Tramo (' {0,-7}{1,9}{2,13}{3,10}' -f 'Muestra','Router','Cloudflare','Google') Gray
+  Tramo ('{0,11}' -f '↓ Baja') Cyan
+ }
+ Write-Host ('{0,9}' -f '↑ Sube') -ForegroundColor Magenta
  try{
  for($i=1;$i -le $n;$i++){
  $tasks=foreach($j in 0..2){$ping[$j].SendPingAsync($dest[$j],900)}
@@ -62,25 +160,40 @@ function Medir([int]$n){
  $up=[math]::Round(($b.BytesSent-$old.BytesSent)/125000/$s,3)
  $old=$b
  $null=$m.Add([pscustomobject]@{Hora=(Get-Date -Format s);Router=$ms[0];Cloudflare=$ms[1];Google=$ms[2];BajaMbps=$down;SubeMbps=$up})
- $color=if($ms -contains -1 -or $ms[1] -gt 50 -or $ms[2] -gt 50){'Yellow'}else{'Gray'}
- Write-Host ('  {0,4}/{1,-4} {2,7} {3,12} {4,9} {5,10:N2} {6,9:N2}' -f $i,$n,$ms[0],$ms[1],$ms[2],$down,$up) -ForegroundColor $color
+ if($compacto){Tramo (' {0,3}' -f $i) Gray}else{Tramo (' {0,3}/{1,-3}' -f $i,$n) Gray}
+ foreach($j in 0..2){
+  $val=$ms[$j];$tope=if($j){50}else{10}
+  $color=if($val -lt 0){'Red'}elseif($val -gt $tope){'Yellow'}else{'Green'}
+  $label=if($val -lt 0){'—'}else{[string]$val}
+  if($compacto){Tramo $label.PadLeft(6) $color}else{Tramo $label.PadLeft(@(9,13,10)[$j]) $color}
+ }
+ if($compacto){Tramo ('{0,9:N2}' -f $down) Cyan}else{Tramo ('{0,11:N2}' -f $down) Cyan}
+ Write-Host ('{0,9:N2}' -f $up) -ForegroundColor Magenta
  }
  }finally{foreach($p in $ping){$p.Dispose()}}
- Titulo 'Latencia en ms   /   -1 indica que no se obtuvo respuesta'
+ Write-Host ''
+ Linea 'RESUMEN  /  ms'
+ if($compacto){Titulo 'Destino     Med   P95   Máx  Fallos'}else{Titulo 'Destino      Mediana     P95      Máx    Sin respuesta'}
  foreach($key in 'Router','Cloudflare','Google'){
  $v=@($m | ForEach-Object {$_.$key} | Where-Object {$_ -ge 0}|Sort-Object)
  if(!$v.Count){Aviso "$key sin respuestas";continue}
- Write-Host ('  {0,-11} mediana {1,4}   p95 {2,4}   máx {3,4}   sin respuesta {4}/{5}' -f $key,$v[[math]::Floor($v.Count/2)],$v[([math]::Ceiling($v.Count*.95)-1)],$v[-1],($n-$v.Count),$n)
+ $format=if($compacto){'  {0,-10} {1,4} {2,5} {3,5}'}else{'  {0,-12} {1,8} {2,7} {3,8}'}
+ Tramo ($format -f $key,$v[[math]::Floor($v.Count/2)],$v[([math]::Ceiling($v.Count*.95)-1)],$v[-1]) White
+ $color=if($v.Count -lt $n){'Yellow'}else{'Green'}
+ $format=if($compacto){'{0,5}/{1}'}else{'{0,11}/{1}'}
+ Write-Host ($format -f ($n-$v.Count),$n) -ForegroundColor $color
  }
+ Write-Host ''
+ Linea 'LECTURA DE LA RED' Magenta
  $local=@($m|Where-Object {$_.Router -lt 0 -or $_.Router -gt 10}).Count
  $ext=@($m|Where-Object {($_.Cloudflare -gt 50 -or $_.Cloudflare -lt 0) -and ($_.Google -gt 50 -or $_.Google -lt 0) -and $_.Router -in (0..10)})
  $busy=@($ext|Where-Object {$_.SubeMbps -ge 20 -or $_.BajaMbps -ge 300}).Count
  if($local){Aviso "$local muestras con demora local o sin respuesta. Revisá señal, cable y carga del router."}
  if($ext.Count){Aviso "$($ext.Count) picos o fallos simultáneos fuera de la red local. $busy coincidieron con tráfico alto de la PC."
- if($busy){Aviso 'Probá prioridad alta para el juego y baja para las descargas.'}else{Aviso 'Antes de bajar los límites, revisá otros dispositivos y la conexión de Antel.'}}
- if(!$local -and !$ext.Count){Titulo 'Sin picos simultáneos destacados. Conservá los ajustes si el juego va bien.'}
+ if($busy){Aviso 'Probá prioridad alta para tu aplicación principal y baja para las descargas.'}else{Aviso 'Antes de bajar los límites, revisá otros dispositivos y la conexión de tu proveedor.'}}
+ if(!$local -and !$ext.Count){Titulo 'Sin picos simultáneos. Mantené los ajustes actuales.'}
  $top=$tot.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
- if($top.Value -gt 0){Titulo "Mayor subida acumulada en las muestras de apps: $($top.Key)"}
+ if($top.Value -gt 0){Titulo "Mayor subida acumulada: $($top.Key)"}
  if($Prueba -or (Preguntar '¿Guardar CSV en tu carpeta de usuario? [s/N]') -ne 's'){return}
  $out=Join-Path $HOME ('Informe-'+(Get-Date -Format yyyyMMdd-HHmmss)+'.csv')
  $m|Export-Csv $out -NoTypeInformation -UseCulture -Encoding UTF8
@@ -238,36 +351,18 @@ if($Prueba){
 while($true){
  try{
  Clear-Host
- Titulo 'PULSORED    /    Latencia y ancho de banda'
- Write-Host ''
- try{$null=Ruta}catch{Aviso $_.Exception.Message}
- if($svc){
- Titulo "NetLimiter   /   prioridades $($svc.IsPriorityEnabled)   /   límites $($svc.IsLimiterEnabled)"
- if(!$svc.License.IsRegistered){Aviso "Prueba de NetLimiter • $($svc.License.DaysLeft) días restantes"}
- }else{Aviso 'Modo Windows • usá 6 y 7 para administrar prioridades y subida.'}
- if(!$admin){Aviso 'Modo consulta. Para editar, iniciá PowerShell como administrador.'}
- Write-Host @'
-
-  1   Analizar conexión · CSV opcional
-  2   Ver consumo en vivo por programa
-  3   NetLimiter · Elegir prioridades y límites
-  4   NetLimiter · Retirar un grupo de PulsoRed
-  5   Ver reglas de NetLimiter y Windows
-  6   Windows · Priorizar o limitar subida por aplicación
-  7   Windows · Retirar una regla de PulsoRed
-  0   Salir
-
-'@
+ Inicio
  $opcion=Preguntar 'Opción'
  switch($opcion){
- '6'{Politica-Windows}
- '7'{Politica-Windows -Quitar}
+ '6'{Clear-Host;Cabecera 'Prioridad de Windows';Politica-Windows}
+ '7'{Clear-Host;Cabecera 'Retirar regla';Politica-Windows -Quitar}
  '0'{return}
  '1'{$n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)';if(!$n){$n=30};if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'};Medir ([int]$n)}
- '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{do{Clear-Host;Titulo 'CONSUMO ACTUAL    /    pulsá una tecla para volver';$apps=@(Aplicaciones);Tabla ($apps|Select-Object -First 15);Start-Sleep -Seconds 1}until([Console]::KeyAvailable);$null=[Console]::ReadKey($true)}}
- '3'{Crear-Regla}
- '4'{Retirar}
- '5'{if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
+ '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue}}
+ '3'{Clear-Host;Cabecera 'Nuevo grupo';Crear-Regla}
+ '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
+ '5'{Clear-Host;Cabecera 'Reglas';if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
+ default{Aviso 'Elegí un número del menú.'}
  }
  }catch{Aviso $_.Exception.GetBaseException().Message}
  $null=Read-Host '  Enter para volver'
