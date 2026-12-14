@@ -370,8 +370,293 @@ function Salud {
   '3'{tracert.exe -d -h 10 -w 600 1.1.1.1;Aviso 'Un salto sin respuesta puede filtrar ICMP. Revisá el destino final.';$null=Read-Host '  Enter para volver'}
  }
 }
+$sesion=[Collections.ArrayList]::new()
+function Registrar-Medicion($m,$nombre){
+ $validos=@($m|Where-Object Cloudflare -ge 0)
+ $val=@($validos|ForEach-Object Cloudflare|Sort-Object)
+ $dif=0.0;$pares=0
+ for($i=1;$i -lt $m.Count;$i++){
+  if($m[$i].Cloudflare -ge 0 -and $m[$i-1].Cloudflare -ge 0){
+   $dif+=[math]::Abs($m[$i].Cloudflare-$m[$i-1].Cloudflare);$pares++
+  }
+ }
+ $null=$sesion.Add([pscustomobject]@{
+  Fecha=Get-Date -Format 'yyyy-MM-dd HH:mm:ss';Red=$nombre;Muestras=$m.Count
+  Mediana=if($val.Count){$val[[math]::Floor($val.Count/2)]}else{'—'}
+  P95=if($val.Count){$val[([math]::Ceiling($val.Count*.95)-1)]}else{'—'}
+  Variacion=if($pares){[math]::Round($dif/$pares,1)}else{'—'}
+  FallosPct=[math]::Round(100*($m.Count-$val.Count)/$m.Count,1)
+ })
+}
+function Historial {
+ Cabecera 'Historial'
+ $file=Join-Path $env:LOCALAPPDATA 'PulsoRed\historial.csv'
+ $pasado=@()
+ if(Test-Path -LiteralPath $file){$pasado=@(Import-Csv -LiteralPath $file -Encoding UTF8)}
+ $todo=@($pasado+$sesion|Sort-Object Fecha -Unique)
+ if(!$todo.Count){Aviso 'Primero ejecutá una medición con 1 u 11.';return}
+ Titulo 'Cloudflare  ·  tiempos en ms  ·  fallos ICMP en %'
+ $todo|Select-Object -Last 16|Format-Table -AutoSize|Out-Host
+ if($todo.Count -gt 1){
+  $a=$todo[-2];$b=$todo[-1]
+  if($a.Red -eq $b.Red -and $a.P95 -ne '—' -and $b.P95 -ne '—'){
+   Titulo ('Cambio de P95 frente a la anterior: {0:+0;-0;0} ms' -f ([int]$b.P95-[int]$a.P95))
+  }
+ }
+ if($sesion.Count -and (Preguntar '¿Guardar los resúmenes de esta sesión localmente? [s/N]') -eq 's'){
+  $null=New-Item -ItemType Directory -Force -Path (Split-Path $file)
+  $todo|Export-Csv -LiteralPath $file -Encoding UTF8 -NoTypeInformation
+  Titulo $file
+ }
+}
+function Estudio {
+ Cabecera 'Análisis guiado'
+ Write-Host '  Mide 15 segundos sin generar descargas. Revisa la recomendación antes de actuar.'
+ Medir 15
+ $dato=$sesion[-1]
+ if($dato.FallosPct -gt 0 -or ($dato.P95 -ne '—' -and $dato.P95 -gt 50)){
+  Aviso 'Compará la ruta (9) con el consumo (2) y repetí sin cargas de fondo.'
+ }else{Titulo 'La muestra no justifica cambiar automáticamente tus reglas.'}
+ if($svc -and (Preguntar '¿Revisar perfiles temporales? [s/N]') -eq 's'){Perfil}
+}
+function Canal-Sugerido($canales){
+ $vecinos=@($canales | Where-Object {$_ -ge 1 -and $_ -le 13})
+ if(!$vecinos.Count){return}
+ $puntos=foreach($c in 1,6,11){
+  $peso=0
+  foreach($otro in $vecinos){$peso+=[math]::Max(0,5-[math]::Abs($otro-$c))}
+  [pscustomobject]@{Canal=$c;Peso=$peso}
+ }
+ $min=($puntos|Measure-Object Peso -Minimum).Minimum
+ $puntos|Where-Object Peso -eq $min|ForEach-Object Canal
+}
+function Analizar-Wifi {
+ Cabecera 'Wi-Fi  /  canales'
+ $placas=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object NetworkInterfaceType -eq 'Wireless80211')
+ if(!$placas.Count){Aviso 'Windows no detecta una placa Wi-Fi.';return}
+ foreach($nic in $placas){
+  Titulo "$($nic.Name)  ·  $($nic.OperationalStatus)"
+  $canales=@()
+  $banda=''
+  foreach($fila in (netsh.exe wlan show networks mode=bssid "interface=$($nic.Name)")){
+   if($fila -match '^\s*BSSID\s+\d+'){$banda=''}
+   if($fila -match '^\s*(?:Band|Banda)\s*:\s*(.+)'){$banda=$Matches[1]}
+   if($fila -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)' -and $banda -notmatch '^\s*6'){$canales+=[int]$Matches[1]}
+  }
+  if(!$canales.Count){Aviso 'No hay canales visibles o Windows restringe la lectura.';continue}
+  foreach($grupo in ($canales|Group-Object|Sort-Object {[int]$_.Name})){
+   Tramo ('  Canal {0,3}   ' -f $grupo.Name) Gray
+   Tramo ('■'*[math]::Min(25,$grupo.Count)) Cyan;Write-Host "  $($grupo.Count)"
+  }
+  $opciones=@(Canal-Sugerido $canales)
+  if($opciones.Count){Titulo "2,4 GHz / 20 MHz · canales para probar: $($opciones -join ', ')"}
+  Write-Host '  Estima solapamiento por cantidad de radios visibles. No mide ocupación real.'
+ }
+}
+function Ethernet {
+ Cabecera 'Ethernet'
+ $placas=@(Get-NetAdapter -Physical|Where-Object {$_.InterfaceType -eq 6 -or $_.MediaType -eq '802.3'})
+ if(!$placas.Count){Aviso 'No se detectó una placa Ethernet física.';return}
+ foreach($p in $placas){
+  Titulo "$($p.Name) · $($p.Status) · $($p.LinkSpeed) · controlador $($p.DriverVersion)"
+  $a=Get-NetAdapterStatistics -Name $p.Name
+  $props=@(Get-NetAdapterAdvancedProperty -Name $p.Name -ErrorAction SilentlyContinue|Where-Object RegistryKeyword -match 'RSS|EEE|InterruptModeration|SpeedDuplex|FlowControl')
+  $props|Format-Table DisplayName,DisplayValue -AutoSize|Out-Host
+  $errores=$a.ReceivedPacketErrors+$a.OutboundPacketErrors
+  Write-Host "  Errores acumulados: $errores"
+  if($errores){Aviso 'Comprobá cable y puerto antes de modificar el controlador.'}
+  if($props|Where-Object {$_.RegistryKeyword -eq '*SpeedDuplex' -and $_.RegistryValue[0] -ne '0'}){Aviso 'Revisá si necesitás velocidad fija. Normalmente se usa autonegociación.'}
+  if($props|Where-Object {$_.RegistryKeyword -eq '*RSS' -and $_.RegistryValue[0] -eq '0'}){Aviso 'RSS está apagado. Si la CPU se satura, probá comparar con RSS activo.'}
+ }
+ if((Preguntar '¿Abrir propiedades de conexiones para revisar ajustes manualmente? [s/N]') -eq 's'){
+  Start-Process -FilePath "$env:windir\System32\control.exe" -ArgumentList 'ncpa.cpl' -WindowStyle Normal
+ }
+}
+function Medir-Mtu {
+ Cabecera 'MTU IPv4  /  sin fragmentación'
+ $net=Ruta
+ $tope=[math]::Min(1500,$net.nic.GetIPProperties().GetIPv4Properties().Mtu)
+ $p=[Net.NetworkInformation.Ping]::new()
+ $opts=[Net.NetworkInformation.PingOptions]::new(64,$true)
+ try{
+  foreach($ip in '1.1.1.1','8.8.8.8'){
+   $bajo=576;$alto=$tope;$mejor=0;$incierto=$false
+   while($bajo -le $alto){
+    $n=if($alto -eq $tope -and !$mejor){$alto}else{[int][math]::Floor(($bajo+$alto)/2)}
+    $r=$p.Send($ip,900,[byte[]]::new(($n-28)),$opts)
+    if($r.Status -eq 'Success'){$mejor=$n;$bajo=$n+1}
+    elseif($r.Status -eq 'PacketTooBig'){$alto=$n-1}
+    else{$incierto=$true;break}
+   }
+   if($incierto -or !$mejor){Aviso "$ip  ·  resultado inconcluso, ICMP sin confirmar."}
+   else{Titulo "$ip  ·  $mejor bytes verificados sin fragmentar (tope probado $tope)."}
+  }
+ }finally{$p.Dispose()}
+ Write-Host '  El resultado depende de la ruta. No se modifica la MTU.'
+}
+function Siguiente-Porcentaje($actual,$malas,$buenas){
+ if($malas -ge 2){return [math]::Max(50,[int]$actual-10)}
+ if($buenas -ge 4){return [math]::Min(100,[int]$actual+5)}
+ return $actual
+}
+function Nuevo-Temporal($paths,$tipo,$down,$up){
+ $f=[NetLimiter.Service.Filter]::new('PulsoRed-Temporal-'+[guid]::NewGuid().ToString('N'))
+ $ff=[NetLimiter.Service.FFPathEqual]::new($paths[0])
+ foreach($p in ($paths|Select-Object -Skip 1)){$ff.Values.Add([NetLimiter.Service.AppPathFilterValue]::new($p))}
+ $f.Functions.Add($ff)
+ $reglas=@([NetLimiter.Service.PriorityRule]::new([NetLimiter.Service.FlowPriority]$tipo))
+ if($down){$reglas+=[NetLimiter.Service.LimitRule]::new([NetLimiter.Service.RuleDir]::In,[uint32]($down*125000))}
+ if($up){$reglas+=[NetLimiter.Service.LimitRule]::new([NetLimiter.Service.RuleDir]::Out,[uint32]($up*125000))}
+ $grupo=$svc.AddFilter($f)
+ try{
+  foreach($r in $reglas){$r.IsEnabled=$true;$null=$svc.AddRule($grupo.Id,$r)}
+  Start-Sleep -Milliseconds 400
+  if(@($svc.Rules|Where-Object {$_.FilterId -eq $grupo.Id -and $_.IsActive}).Count -ne $reglas.Count){throw 'No se activaron todas las reglas.'}
+  return $grupo
+ }catch{$svc.RemoveFilterDeep($grupo);throw}
+}
+function Seleccion-Apps($apps,$texto){
+ $sel=Preguntar $texto
+ if(!$sel){return}
+ foreach($i in ($sel -split '\s*,\s*'|Select-Object -Unique)){
+  if($i -notmatch '^[1-9]\d{0,3}$' -or [int]$i -gt $apps.Count){throw 'Selección inválida.'}
+  $apps[([int]$i-1)].Ruta
+ }
+}
+function Paso-Adaptativo($estado,$ms,$umbral,$carga){
+ if($ms -lt 0){$estado.Malas=0;$estado.Buenas=0}
+ elseif($ms -gt $umbral){
+  $estado.Buenas=0
+  if($carga){$estado.Malas++}else{$estado.Malas=0}
+ }else{$estado.Malas=0;$estado.Buenas++}
+ $nuevo=Siguiente-Porcentaje $estado.Pct $estado.Malas $estado.Buenas
+ if($nuevo -ne $estado.Pct){$estado.Pct=$nuevo;$estado.Malas=0;$estado.Buenas=0}
+ return $nuevo
+}
+function Perfil([string]$op){
+ Permiso
+ if(!$svc.IsPriorityEnabled){throw 'Las prioridades de NetLimiter están apagadas.'}
+ $perfilesApp=@(
+  @{Nombre='Gaming';Patron='valorant-win64-shipping|cs2|fortniteclient-win64-shipping|rocketleague|overwatch|r5apex|league of legends|dota2'}
+  @{Nombre='Streaming';Patron='obs64|streamlabs|vlc'}
+  @{Nombre='Trabajo';Patron='ms-teams|teams|zoom|slack|discord'}
+  @{Nombre='Descargas';Patron='steam|steamwebhelper|epicgameslauncher|onedrive|qbittorrent'}
+  @{Nombre='Equilibrado';Patron=''}
+  @{Nombre='Competitivo adaptativo';Patron='valorant-win64-shipping|cs2|fortniteclient-win64-shipping|rocketleague|overwatch|r5apex|league of legends|dota2'}
+ )
+ Cabecera 'Perfiles temporales'
+ if(!$op){
+  for($j=0;$j -lt $perfilesApp.Count;$j++){Atajo ($j+1) $perfilesApp[$j].Nombre}
+  $op=Preguntar 'Perfil (Enter cancela)'
+ }
+ if($op -notmatch '^[1-6]$'){return}
+ $modo=$perfilesApp[([int]$op-1)]
+ $apps=@(Aplicaciones)
+ if(!$apps.Count){throw 'No hay aplicaciones disponibles.'}
+ Tabla $apps
+ $patron=$modo.Patron
+ $sugeridas=@()
+ if($patron){
+  $activos=@(Get-Process|ForEach-Object Name)
+  $sugeridas=@($apps|Where-Object {$base=[IO.Path]::GetFileNameWithoutExtension($_.App);$base -in $activos -and $base -match "^($patron)$"}|ForEach-Object Ruta)
+ }
+ $principal=@()
+ if($sugeridas.Count){
+  Titulo "Detectadas: $(($sugeridas|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ', ')"
+  if((Preguntar '¿Usar estas aplicaciones? [s/N]') -eq 's'){$principal=$sugeridas}
+ }
+ if(!$principal.Count){$principal=@(Seleccion-Apps $apps 'Apps principales por número, separadas por coma (Enter cancela)')}
+ if(!$principal.Count){return}
+ $adaptar=$op -eq '6'
+ $prioridad=if($op -eq '5'){'Normal'}elseif($adaptar){'Critical'}else{'High'}
+ $fondo=@();$down=0;$up=0
+ if($adaptar){
+  if(!$svc.IsLimiterEnabled){throw 'Los límites de NetLimiter están apagados.'}
+  $fondo=@(Seleccion-Apps $apps 'Apps de fondo a limitar por número (Enter cancela)')
+  if(!$fondo.Count){return}
+  if($fondo|Where-Object {$_ -in $principal}){throw 'Una app no puede estar en ambos grupos.'}
+  $down=Limite 'Tope inicial de bajada compartido'
+  $up=Limite 'Tope inicial de subida compartido'
+  if(!$down -and !$up){return}
+ }
+ $mins=Preguntar 'Duración de 1 a 180 minutos (Enter para 30)'
+ if(!$mins){$mins=30}
+ if($mins -notmatch '^\d{1,3}$' -or [int]$mins -notin (1..180)){throw 'Duración inválida.'}
+ Titulo "$($modo.Nombre) · $mins min · prioridad $prioridad"
+ $principal|ForEach-Object {Write-Host "  + $_"}
+ if($adaptar){
+  $fondo|ForEach-Object {Write-Host "  - $_"}
+  Aviso "Fondo en prioridad baja. Topes de 50 a 100 % de $down / $up Mbps (0 omite)."
+ }
+ Aviso 'Las reglas anteriores siguen vigentes. Usá Q para terminar. Si cerrás la ventana, revisá la opción 4.'
+ if((Preguntar '¿Activar este perfil temporal? [s/N]') -ne 's'){return}
+ $grupos=@();$pct=100;$estado=@{Pct=100;Malas=0;Buenas=0}
+ $ping=[Net.NetworkInformation.Ping]::new()
+ try{
+  $grupos+=Nuevo-Temporal $principal $prioridad 0 0
+  if($adaptar){
+   $bg=Nuevo-Temporal $fondo Low $down $up
+   $grupos+=$bg
+   $base=@(foreach($i in 1..6){$r=$ping.Send('1.1.1.1',800);if($r.Status -eq 'Success'){$r.RoundtripTime}})
+   if($base.Count -lt 4){throw 'No hay referencia ICMP fiable para adaptar límites.'}
+   $umbral=($base|Sort-Object)[1]+30
+   Titulo "Umbral de ajuste: $umbral ms sobre 1.1.1.1"
+  }
+  $fin=(Get-Date).AddMinutes([int]$mins)
+  Titulo "Activo hasta $($fin.ToString('HH:mm:ss')) · Q para terminar"
+  while((Get-Date) -lt $fin){
+   if([Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq 'Q'){break}
+   if($adaptar){
+    $r=$ping.Send('1.1.1.1',800)
+    $uso=@(Aplicaciones|Where-Object Ruta -in $fondo)
+    $rx=($uso|Measure-Object Baja -Sum).Sum
+    $tx=($uso|Measure-Object Sube -Sum).Sum
+    $carga=($up -and $tx -ge $up*$pct/200) -or ($down -and $rx -ge $down*$pct/200)
+    $ms=if($r.Status -eq 'Success'){$r.RoundtripTime}else{-1}
+    if($ms -lt 0){Aviso 'Sonda sin respuesta. Topes sin cambios.'}
+    $next=Paso-Adaptativo $estado $ms $umbral $carga
+    if($next -ne $pct){
+     foreach($regla in @($svc.Rules|Where-Object {$_.FilterId -eq $bg.Id -and $_.GetType().Name -eq 'LimitRule'})){
+      $tope=if($regla.Dir -eq 'In'){$down}else{$up}
+      $regla.LimitSize=[uint32]($tope*125000*$next/100)
+      $null=$svc.UpdateRule($regla)
+     }
+     $pct=$next
+     Titulo "Topes al $pct % · latencia $($r.RoundtripTime) ms"
+    }
+   }
+   for($k=0;$k -lt 10 -and ![Console]::KeyAvailable;$k++){Start-Sleep -Milliseconds 250}
+  }
+ }finally{
+  $ping.Dispose()
+  foreach($f in $grupos){
+   try{$svc.RemoveFilterDeep($f);Titulo "Retirado $($f.Name)"}catch{Aviso "Revisá $($f.Name) en la opción 4."}
+  }
+ }
+}
+function Restaurar-Red {
+ Cabecera 'Recuperación'
+ if(!$admin){throw 'Abrí como administrador para restaurar.'}
+ $win=@(Get-NetQosPolicy|Where-Object Name -match '^PulsoRed-[a-f0-9]{32}$')
+ $nl=@()
+ if($svc){$nl=@($svc.Filters|Where-Object Name -match '^PulsoRed-(Temporal-[a-f0-9]{32}|.+-\d{6})$')}
+ else{Aviso 'No se revisarán reglas de NetLimiter. El servicio no está disponible.'}
+ Titulo "Windows: $($win.Count) reglas  ·  NetLimiter: $($nl.Count) grupos"
+ foreach($q in $win){Write-Host "  $($q.AppPathName)  $($q.Name)"}
+ foreach($f in $nl){Write-Host "  $($f.Name)"}
+ if(($win.Count+$nl.Count) -and (Preguntar '¿Retirar las reglas y grupos listados de PulsoRed? Escribí RETIRAR') -eq 'RETIRAR'){
+  foreach($q in $win){Remove-NetQosPolicy -Name $q.Name -Confirm:$false}
+  foreach($f in $nl){$svc.RemoveFilterDeep($f)}
+  Titulo 'Reglas retiradas. Revisá el detalle en 5.'
+ }
+ foreach($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+  $archivo=Join-Path $env:LOCALAPPDATA ("PulsoRed\dns-"+([guid]$nic.Id).ToString('B')+'.json')
+  if(Test-Path -LiteralPath $archivo){Cambiar-Dns $nic (Estado-Dns $nic) '6'}
+ }
+ Write-Host '  Solo se revisan reglas de PulsoRed y respaldos DNS de placas presentes.'
+}
 function Inicio {
- Cabecera 'Panel principal'
+ Cabecera '2.0  /  Panel principal'
  try{$null=Ruta}catch{Aviso $_.Exception.Message}
  $modo=if($admin){'Administrador'}else{'Consulta'}
  $motor=if($svc){'Windows + NetLimiter'}else{'Windows'}
@@ -379,22 +664,31 @@ function Inicio {
  if($svc -and !$svc.License.IsRegistered -and (Ancho) -ge 60){Tramo "   ·   Prueba: $($svc.License.DaysLeft) días" Yellow}
  Write-Host ''
  Write-Host ''
- Linea 'MONITOREO'
- Atajo 1 'Analizar conexión y latencia'
- Atajo 2 'Ver consumo por aplicación'
- Atajo 5 'Consultar reglas de tráfico'
- Atajo 8 'DNS · Comparar, cambiar o restaurar' Green
- Atajo W 'Recomendar DNS para Wi-Fi' Green
- Atajo 9 'Salud de red y herramientas' Green
- Atajo 10 'Medir latencia bajo carga' Green
- Write-Host ''
- Linea 'PRIORIDADES Y LÍMITES' Magenta
- if($svc){
-  Atajo 3 'Crear grupo en NetLimiter' Magenta
-  Atajo 4 'Retirar grupo de PulsoRed' Magenta
+ if($sesion.Count){
+  $d=$sesion[-1]
+  Titulo "Última prueba · $($d.Mediana) ms · Variación $($d.Variacion) ms · Fallos $($d.FallosPct) %"
  }
- Atajo 6 'Priorizar o limitar subida en Windows' Magenta
- Atajo 7 'Retirar regla de Windows' Magenta
+ $items=@(
+  @(' 1','Latencia y alertas','Cyan'),@('11','Análisis guiado','Green'),
+  @(' 2','Consumo por aplicación','Cyan'),@('12','Gaming temporal','Green'),
+  @(' 3','Crear grupo NetLimiter','Magenta'),@('13','Competitivo adaptativo','Green'),
+  @(' 4','Retirar grupo','Magenta'),@('14','Perfiles de uso','Green'),
+  @(' 5','Consultar reglas','Magenta'),@('15','Canales Wi-Fi','Cyan'),
+  @(' 6','Prioridad de Windows','Magenta'),@('16','Revisar Ethernet','Cyan'),
+  @(' 7','Retirar regla Windows','Magenta'),@('17','Probar MTU','Cyan'),
+  @(' 8','Servidores DNS','Cyan'),@('18','Historial','Cyan'),
+  @(' 9','Salud y trazado de ruta','Cyan'),@('19','Restaurar ajustes','Yellow'),
+  @('10','Latencia bajo carga','Cyan'),@(' W','DNS para Wi-Fi','Green')
+ )
+ Linea 'RED  /  HERRAMIENTAS'
+ for($i=0;$i -lt $items.Count;$i++){
+  $item=$items[$i]
+  if((Ancho) -lt 70){Atajo $item[0] $item[1] $item[2];continue}
+  Tramo '  '
+  Write-Host " $($item[0]) " -ForegroundColor Black -BackgroundColor $item[2] -NoNewline
+  Tramo ('  '+$item[1].PadRight(26)) White
+  if($i%2){Write-Host ''}
+ }
  Write-Host ''
  if(!$admin){Write-Host '  Para editar, abrí PowerShell como administrador.' -ForegroundColor Gray}
  Tramo '  0  Salir' Yellow; Write-Host ''
@@ -471,7 +765,7 @@ function Monitor {
  }until([Console]::KeyAvailable)
  $null=[Console]::ReadKey($true)
 }
-function Medir([int]$n){
+function Medir([int]$n,[int]$alerta=50){
  Clear-Host
  Cabecera 'Diagnóstico'
  $net=Ruta
@@ -480,7 +774,7 @@ function Medir([int]$n){
  $old=$net.nic.GetIPv4Statistics()
  $timer=[Diagnostics.Stopwatch]::StartNew()
  $m=New-Object Collections.ArrayList
- $tot=@{}
+ $tot=@{};$siguienteAviso=0;$picos=@{}
  Write-Host ''
  Linea 'EN VIVO  /  ms y Mbps'
  $compacto=(Ancho) -lt 63
@@ -493,8 +787,19 @@ function Medir([int]$n){
  for($i=1;$i -le $n;$i++){
  $tasks=foreach($j in 0..2){$ping[$j].SendPingAsync($dest[$j],900)}
  $ms=foreach($t in $tasks){try{if($t.Result.Status -eq 'Success'){$t.Result.RoundtripTime}else{-1}}catch{-1}}
- if($svc -and ($i%3 -eq 1)){
- try{foreach($a in Aplicaciones){if(!$tot.ContainsKey($a.App)){$tot[$a.App]=0.0};$tot[$a.App]+=$a.Sube}}catch{Aviso 'Consumo por app temporalmente no disponible.'}
+ $pico=$ms -contains -1 -or $ms[1] -gt $alerta -or $ms[2] -gt $alerta
+ if($svc -and ($i%3 -eq 1 -or $pico)){
+ try{
+  $uso=@(Aplicaciones)
+  foreach($a in $uso){
+   if(!$tot.ContainsKey($a.App)){$tot[$a.App]=0.0}
+   $tot[$a.App]+=$a.Sube
+  }
+  if($pico -and $uso.Count -and ($uso[0].Baja+$uso[0].Sube) -gt 0){
+   $nombreApp=$uso[0].App
+   $picos[$nombreApp]++
+  }
+ }catch{Aviso 'Consumo por app temporalmente no disponible.'}
  }
  Start-Sleep -Milliseconds ([int][math]::Max(1,1000-$timer.ElapsedMilliseconds))
  $b=$net.nic.GetIPv4Statistics()
@@ -505,13 +810,17 @@ function Medir([int]$n){
  $null=$m.Add([pscustomobject]@{Hora=(Get-Date -Format s);Router=$ms[0];Cloudflare=$ms[1];Google=$ms[2];BajaMbps=$down;SubeMbps=$up})
  if($compacto){Tramo (' {0,3}' -f $i) Gray}else{Tramo (' {0,3}/{1,-3}' -f $i,$n) Gray}
  foreach($j in 0..2){
-  $val=$ms[$j];$tope=if($j){50}else{10}
+  $val=$ms[$j];$tope=if($j){$alerta}else{10}
   $color=if($val -lt 0){'Red'}elseif($val -gt $tope){'Yellow'}else{'Green'}
   $label=if($val -lt 0){'—'}else{[string]$val}
   if($compacto){Tramo $label.PadLeft(6) $color}else{Tramo $label.PadLeft(@(9,13,10)[$j]) $color}
  }
  if($compacto){Tramo ('{0,9:N2}' -f $down) Cyan}else{Tramo ('{0,11:N2}' -f $down) Cyan}
  Write-Host ('{0,9:N2}' -f $up) -ForegroundColor Magenta
+ if($i -ge $siguienteAviso -and ($ms -contains -1 -or $ms[1] -gt $alerta -or $ms[2] -gt $alerta)){
+  Aviso "Muestra $i · latencia superior a $alerta ms o respuesta faltante."
+  $siguienteAviso=$i+5
+ }
  }
  }finally{foreach($p in $ping){$p.Dispose()}}
  Write-Host ''
@@ -538,14 +847,20 @@ function Medir([int]$n){
  Linea 'LECTURA DE LA RED' Magenta
  if(!$compacto){Write-Host '  Variación = cambio medio entre respuestas consecutivas.' -ForegroundColor Gray}
  $local=@($m|Where-Object {$_.Router -lt 0 -or $_.Router -gt 10}).Count
- $ext=@($m|Where-Object {($_.Cloudflare -gt 50 -or $_.Cloudflare -lt 0) -and ($_.Google -gt 50 -or $_.Google -lt 0) -and $_.Router -in (0..10)})
+ $ext=@($m|Where-Object {($_.Cloudflare -gt $alerta -or $_.Cloudflare -lt 0) -and ($_.Google -gt $alerta -or $_.Google -lt 0) -and $_.Router -in (0..10)})
  $busy=@($ext|Where-Object {$_.SubeMbps -ge 20 -or $_.BajaMbps -ge 300}).Count
  if($local){Aviso "$local muestras con demora local o sin respuesta. Revisá señal, cable y carga del router."}
  if($ext.Count){Aviso "$($ext.Count) picos o fallos simultáneos fuera de la red local. $busy coincidieron con tráfico alto de la PC."
  if($busy){Aviso 'Probá prioridad alta para tu aplicación principal y baja para las descargas.'}else{Aviso 'Antes de bajar los límites, revisá otros dispositivos y la conexión de tu proveedor.'}}
- $aislados=@($m|Where-Object {$_.Cloudflare -lt 0 -or $_.Google -lt 0 -or $_.Cloudflare -gt 50 -or $_.Google -gt 50}).Count
+ $aislados=@($m|Where-Object {$_.Cloudflare -lt 0 -or $_.Google -lt 0 -or $_.Cloudflare -gt $alerta -or $_.Google -gt $alerta}).Count
  if(!$ext.Count -and $aislados){Aviso "Hubo $aislados muestras con demora o fallo externo. Compará otra vez."}
  if(!$local -and !$aislados){Titulo 'Sin picos simultáneos. Mantené los ajustes actuales.'}
+ if($picos.Count){
+  $primero=$picos.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
+  Titulo "Mayor tráfico durante $($primero.Value) alertas: $($primero.Key)"
+  Write-Host '  Una coincidencia de tiempo no demuestra que esa app causó el pico.'
+ }
+ Registrar-Medicion $m $net.nic.Name
  $top=$tot.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
  if($top.Value -gt 0){Titulo "Mayor subida acumulada: $($top.Key)"}
  if($Prueba -or (Preguntar '¿Guardar CSV en tu carpeta de usuario? [s/N]') -ne 's'){return}
@@ -708,6 +1023,15 @@ if($Prueba){
  Inicio
  $opcion=Preguntar 'Opción'
  switch($opcion){
+ '11'{Clear-Host;Estudio}
+ '12'{Clear-Host;Perfil '1'}
+ '13'{Clear-Host;Perfil '6'}
+ '14'{Clear-Host;Perfil}
+ '15'{Clear-Host;Analizar-Wifi}
+ '16'{Clear-Host;Ethernet}
+ '17'{Clear-Host;Medir-Mtu}
+ '18'{Clear-Host;Historial}
+ '19'{Clear-Host;Restaurar-Red}
  'W'{Recomendar-Wifi}
  '8'{Panel-Dns;continue panelPrincipal}
  '9'{Salud;continue panelPrincipal}
@@ -715,7 +1039,16 @@ if($Prueba){
  '6'{Clear-Host;Cabecera 'Prioridad de Windows';Politica-Windows}
  '7'{Clear-Host;Cabecera 'Retirar regla';Politica-Windows -Quitar}
  '0'{return}
- '1'{$n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)';if(!$n){$n=30};if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'};Medir ([int]$n)}
+ '1'{$n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)';if(!$n){$n=30};if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'}; $lim=Preguntar 'Alerta de latencia en ms (Enter para 50)';if(!$lim){$lim=50};if($lim -notmatch '^\d{1,3}
+ '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue panelPrincipal}}
+ '3'{Clear-Host;Cabecera 'Nuevo grupo';Crear-Regla}
+ '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
+ '5'{Clear-Host;Cabecera 'Reglas';if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
+ default{Aviso 'Elegí un número del menú.'}
+ }
+ }catch{Aviso $_.Exception.GetBaseException().Message}
+ $null=Read-Host '  Enter para volver'
+} -or [int]$lim -lt 1){throw 'Umbral inválido.'};Medir ([int]$n) ([int]$lim)}
  '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue panelPrincipal}}
  '3'{Clear-Host;Cabecera 'Nuevo grupo';Crear-Regla}
  '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
