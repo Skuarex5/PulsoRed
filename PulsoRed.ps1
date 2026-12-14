@@ -1039,16 +1039,15 @@ if($Prueba){
  '6'{Clear-Host;Cabecera 'Prioridad de Windows';Politica-Windows}
  '7'{Clear-Host;Cabecera 'Retirar regla';Politica-Windows -Quitar}
  '0'{return}
- '1'{$n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)';if(!$n){$n=30};if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'}; $lim=Preguntar 'Alerta de latencia en ms (Enter para 50)';if(!$lim){$lim=50};if($lim -notmatch '^\d{1,3}
- '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue panelPrincipal}}
- '3'{Clear-Host;Cabecera 'Nuevo grupo';Crear-Regla}
- '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
- '5'{Clear-Host;Cabecera 'Reglas';if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
- default{Aviso 'Elegí un número del menú.'}
+ '1'{
+  $n=Preguntar 'Segundos de análisis (5 a 900, Enter para 30)'
+  if(!$n){$n=30}
+  if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'}
+  $lim=Preguntar 'Alerta de latencia en ms (1 a 999, Enter para 50)'
+  if(!$lim){$lim=50}
+  if($lim -notmatch '^\d{1,3}$' -or [int]$lim -lt 1){throw 'Umbral inválido.'}
+  Medir -n ([int]$n) -alerta ([int]$lim)
  }
- }catch{Aviso $_.Exception.GetBaseException().Message}
- $null=Read-Host '  Enter para volver'
-} -or [int]$lim -lt 1){throw 'Umbral inválido.'};Medir ([int]$n) ([int]$lim)}
  '2'{if(!$svc){Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal;Titulo 'Abrí la pestaña Red del Monitor de recursos.'}else{Monitor;continue panelPrincipal}}
  '3'{Clear-Host;Cabecera 'Nuevo grupo';Crear-Regla}
  '4'{Clear-Host;Cabecera 'Retirar grupo';Retirar}
