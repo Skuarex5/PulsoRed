@@ -683,7 +683,14 @@ function Resumen-Rapido($m){
  if($sinRed){Aviso "Ambos destinos sin respuesta en $sinRed de $($m.Count) rondas. Repetí la prueba."}
  elseif($local -ge 2){Aviso 'El router tardó o no respondió varias veces.'}
  elseif($picos){Aviso "El ping subió en ambos destinos en $picos de $($m.Count) rondas."}
- elseif($faltan){Aviso 'Faltaron respuestas de ping. Repetí la prueba.'}
+ elseif($faltan){
+  $afectados=@('Google','Cloudflare' | Where-Object {
+   $destino=$_
+   @($m | Where-Object {$_.$destino -lt 0}).Count -gt 0
+  })
+  if($afectados.Count -eq 1){Titulo "Solo $($afectados[0]) dejó de responder en $faltan de $($m.Count) intentos."}
+  else{Aviso 'Google y Cloudflare fallaron en momentos distintos.'}
+ }
  elseif($datos[1].Ms -gt 50 -and $datos[2].Ms -gt 50){Aviso 'Ping alto en ambos destinos. Compará con la prueba bajo carga (4 → 10).'}
  elseif($datos[1].Ms -gt 50 -or $datos[2].Ms -gt 50){
   $lento=if($datos[1].Ms -gt 50){'Google'}else{'Cloudflare'}
