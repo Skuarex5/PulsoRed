@@ -229,7 +229,7 @@ function Elegir-Dns($orden){
  if($actual -and $actual.Exito -eq 1 -and ($actual.Costo-$mejor.Costo) -le [math]::Max(3.0,$actual.Costo*0.1)){return $actual}
  return $mejor
 }
-function Comparar-Dns($cfg){
+function Comparar-Dns($cfg,[switch]$Auto){
  $opciones=@($perfiles)
  if($cfg.IPs.Count){$opciones=@([pscustomobject]@{Id='—';Nombre=(Texto 'Actual' 'Current');IPs=$cfg.IPs;Nota=(Texto 'Configuración actual' 'Current settings')})+$opciones}
  $dominios='example.com.','www.microsoft.com.','github.com.','www.wikipedia.org.','www.mozilla.org.'
@@ -256,6 +256,7 @@ function Comparar-Dns($cfg){
   }
  }
  $orden=@(Puntuar-Dns $opciones $tiempos $dominios.Count|Sort-Object @{Expression='Exito';Descending=$true},Costo)
+ if($Auto){return $orden}
  Linea (Texto 'DNS  /  TIEMPO EN MS' 'DNS  /  TIME IN MS')
  Escribir (Texto '   #  Proveedor        OK   Mediana     P90' '   #  Provider         OK    Median     P90')
  foreach($r in $orden){
@@ -292,7 +293,7 @@ function Aplicar-Dns($nic,$destino){
  $nuevo=Estado-Dns $nic
  if($nuevo.Auto -ne $destino.Auto -or (!$destino.Auto -and ($nuevo.IPs -join ',') -ne ($destino.IPs -join ','))){throw (Texto 'Windows no confirmó el ajuste solicitado.' 'Windows did not confirm the requested settings.')}
 }
-function Cambiar-Dns($nic,$cfg,$op){
+function Cambiar-Dns($nic,$cfg,$op,[switch]$Confirmado){
  if(!$admin){throw (Texto 'Para cambiar DNS, ejecutá PowerShell como administrador.' 'Run PowerShell as administrator to change DNS.')}
  $archivo=Join-Path $env:LOCALAPPDATA ("PulsoRed\dns-"+$cfg.Id+'.json')
  $destino=[pscustomobject]@{Id=$cfg.Id;Auto=($op -eq '5');IPs=@()}
@@ -320,7 +321,7 @@ function Cambiar-Dns($nic,$cfg,$op){
  Escribir (Texto "  Después  $(Describir-Dns $destino)" "  After    $(Describir-Dns $destino)")
  Aviso (Texto 'El proveedor elegido podrá recibir consultas DNS. Puede afectar nombres internos y VPN.' 'The provider may receive DNS queries. Internal names and VPNs may be affected.')
  Escribir (Texto '  Se conserva IPv6. El cambio de Windows persiste al salir.' '  IPv6 stays unchanged. Windows keeps these settings after exit.')
- if((Preguntar (Texto '¿Aplicar y verificar? [s/N]' 'Apply and verify? [y/N]')) -ne $si){return}
+ if(!$Confirmado -and (Preguntar (Texto '¿Aplicar y verificar? [s/N]' 'Apply and verify? [y/N]')) -ne $si){return}
  if($op -notin '5','6'){
   foreach($ip in $destino.IPs){
    if((Consultar-Dns $ip 'example.com.') -lt 0 -and (Consultar-Dns $ip 'www.microsoft.com.') -lt 0){throw (Texto "$ip no respondió. Se conserva la configuración." "$ip did not respond. Settings unchanged.")}
@@ -394,6 +395,99 @@ function Panel-Dns {
   Esperar-Volver
  }
 }
+function Estado-Tcp {
+ $tcp=Get-NetTCPSetting -SettingName Internet -ErrorAction Stop
+ if($tcp.AutoTuningLevelEffective.ToString() -ne 'Local' -or $tcp.AutoTuningLevelGroupPolicy.ToString() -ne 'NotConfigured'){return 'Policy'}
+ return $tcp.AutoTuningLevelLocal.ToString()
+}
+function Ajustar-Tcp([ValidateSet('Normal','Disabled')]$nivel){
+ $null=& "$env:windir\System32\netsh.exe" interface tcp set global "autotuninglevel=$nivel"
+ if($LASTEXITCODE -ne 0 -or (Estado-Tcp) -ne $nivel){throw (Texto 'Windows no confirmó el ajuste TCP.' 'Windows did not confirm the TCP setting.')}
+}
+function Optimizar-Red {
+ Cabecera (Texto 'Optimización automática' 'Automatic optimization')
+ $nic=(Ruta -Silencio).nic
+ $cfg=Estado-Dns $nic
+ Titulo "$($nic.Name) · $(Describir-Dns $cfg)"
+ $tcp=try{Estado-Tcp}catch{'—'}
+ $cambiarTcp=$tcp -eq 'Disabled'
+ if($cambiarTcp){Titulo (Texto 'TCP global · activar ajuste automático de recepción (Normal)' 'Global TCP · enable receive auto-tuning (Normal)')}
+ else{Escribir (Texto "  Ajuste TCP · $tcp · sin cambios" "  TCP tuning · $tcp · unchanged")}
+ $orden=@(Comparar-Dns $cfg -Auto)
+ if(!$orden.Count){return}
+ # Evitar activar filtros de contenido o sustituir un DNS manual en modo automático.
+ $actual=$orden|Where-Object Id -eq '—'
+ $elegibles=@($orden|Where-Object Id -in '—','1','2','11')
+ $mejor=Elegir-Dns $elegibles
+ $cambiarDns=$cfg.Auto -and $mejor -and $mejor.Id -ne '—'
+ if($actual){Escribir (Texto "  DNS actual · $($actual.OK)/$($actual.Total)" "  Current DNS · $($actual.OK)/$($actual.Total)")}
+ if(!$cfg.Auto){Titulo (Texto 'DNS manual protegido. Podés compararlo en 4 → 6 → 7.' 'Manual DNS preserved. Compare it in 4 → 6 → 7.')}
+ elseif(!$mejor){Aviso (Texto 'Ningún DNS compatible completó la prueba.' 'No eligible DNS completed the test.')}
+ elseif(!$cambiarDns){Titulo (Texto 'Conservá tu DNS actual.' 'Keep your current DNS.')}
+ else{
+  Titulo (Texto "DNS IPv4 recomendado · $($mejor.Nombre)" "Recommended IPv4 DNS · $($mejor.Nombre)")
+  Aviso (Texto 'El nuevo proveedor recibirá consultas. Puede afectar VPN y nombres internos.' 'The provider will receive queries. VPNs and internal names may be affected.')
+ }
+ if($mejor -and $cfg.Auto){Escribir ('  {0} · {1:N1} ms · P90 {2:N1} ms' -f $mejor.Nombre,$mejor.Mediana,$mejor.P90)}
+ if($cambiarDns -and $actual.OK){Escribir ('  {0} · {1:N1} ms · P90 {2:N1} ms' -f $actual.Nombre,$actual.Mediana,$actual.P90)}
+ if(!$cambiarDns -and !$cambiarTcp){Titulo (Texto 'Sin cambios recomendados.' 'No changes recommended.');return}
+ if(!$admin){Aviso (Texto 'Para aplicar, abrí como administrador y elegí 5.' 'Run as administrator and select 5 to apply.');return}
+ Escribir (Texto '  Cambios persistentes. Recuperación en 3 → 7.' '  Persistent changes. Recovery in 3 → 7.')
+ if((Preguntar (Texto '¿Aplicar el plan y verificar? [s/N]' 'Apply and verify this plan? [y/N]')) -ne $si){return}
+ if((Ruta -Silencio).nic.Id -ne $nic.Id){throw (Texto 'Cambió la conexión.' 'Connection changed.')}
+ $marca=Join-Path $env:LOCALAPPDATA 'PulsoRed\tcp-disabled.txt'
+ $tocado=$false
+ try{
+  if($cambiarTcp){
+   if((Estado-Tcp) -ne 'Disabled'){throw (Texto 'Cambió el ajuste TCP.' 'TCP settings changed.')}
+   $null=New-Item -ItemType Directory -Path (Split-Path $marca) -Force
+   'Disabled'|Set-Content -LiteralPath $marca
+   $tocado=$true
+   Ajustar-Tcp Normal
+  }
+  if($cambiarDns){
+   foreach($ip in ($perfiles|Where-Object Id -eq $mejor.Id).IPs){
+    if(!(Ruta-Dns $ip $cfg)){throw (Texto 'Cambió la ruta DNS.' 'DNS route changed.')}
+   }
+   Cambiar-Dns $nic $cfg $mejor.Id -Confirmado
+  }
+ }catch{
+  if($tocado){
+   if((Estado-Tcp) -eq 'Normal'){Ajustar-Tcp Disabled}
+   if((Estado-Tcp) -eq 'Disabled'){Remove-Item -LiteralPath $marca}
+  }
+  throw
+ }
+ Titulo (Texto 'Plan aplicado y verificado.' 'Plan applied and verified.')
+}
+function Referencia-Ping {
+ $ips='1.1.1.1','8.8.8.8','9.9.9.9'
+ $pings=foreach($ip in $ips){[Net.NetworkInformation.Ping]::new()}
+ $valores=@{}
+ foreach($ip in $ips){$valores[$ip]=@()}
+ try{
+  foreach($i in 1..6){
+   $tareas=foreach($j in 0..2){$pings[$j].SendPingAsync($ips[$j],800)}
+   foreach($j in 0..2){
+    try{
+     $r=$tareas[$j].GetAwaiter().GetResult()
+     if($r.Status -eq 'Success'){$valores[$ips[$j]]+=$r.RoundtripTime}
+    }catch{continue}
+   }
+   Start-Sleep -Milliseconds 180
+  }
+ }finally{foreach($p in $pings){$p.Dispose()}}
+ $candidatos=foreach($ip in $ips){
+  $v=@($valores[$ip]|Sort-Object)
+  if($v.Count -ge 5){
+   [pscustomobject]@{IP=$ip;OK=$v.Count;Mediana=($v[2]+$v[-3])/2;Umbral=$v[1]+30}
+  }
+ }
+ $ref=$candidatos|Sort-Object @{Expression='OK';Descending=$true},Mediana|Select-Object -First 1
+ if(!$ref){throw (Texto 'No hay una referencia estable de ping. Repetí la prueba.' 'No reliable ping target. Try again.')}
+ Titulo (Texto "Ping de referencia · $($ref.IP) · $($ref.Mediana) ms · $($ref.OK)/6" "Ping target · $($ref.IP) · $($ref.Mediana) ms · $($ref.OK)/6")
+ return $ref
+}
 function Prueba-Carga {
  Limpiar-Pantalla
  Cabecera (Texto 'Latencia bajo carga' 'Latency under load')
@@ -402,6 +496,9 @@ function Prueba-Carga {
  Escribir (Texto '  Cloudflare · 40 MB de descarga y 12 MB de subida de ceros, más cabeceras.' '  Cloudflare · 40 MB download and 12 MB upload of zeros, plus headers.')
  Escribir (Texto '  El tráfico cuenta para tu plan. La prueba no cambia las reglas.' '  Counts toward your data plan. No rules will change.')
  if((Preguntar (Texto '¿Empezar la prueba? [s/N]' 'Start the test? [y/N]')) -ne $si){return}
+ $ref=Referencia-Ping
+ $fiable=$true
+ $avisar=$false
  Add-Type -AssemblyName System.Net.Http
  $handler=[Net.Http.HttpClientHandler]::new()
  $handler.AllowAutoRedirect=$false
@@ -425,8 +522,16 @@ function Prueba-Carga {
     }
    }
    do{
-    try{$r=$p.Send('1.1.1.1',900);if($r.Status -eq 'Success'){$datos+=$r.RoundtripTime}else{$fallos++}}catch{$fallos++}
-    Start-Sleep -Milliseconds 75
+    try{
+     $sonda=$p.SendPingAsync($ref.IP,900)
+     while(!$sonda.IsCompleted){
+      if($tareas -and !($tareas|Where-Object {!$_.IsCompleted})){$reloj.Stop()}
+      Start-Sleep -Milliseconds 10
+     }
+     $r=$sonda.GetAwaiter().GetResult()
+     if($r.Status -eq 'Success'){$datos+=$r.RoundtripTime}else{$fallos++}
+    }catch{$fallos++}
+    if(!$tareas -or ($tareas|Where-Object {!$_.IsCompleted})){Start-Sleep -Milliseconds 100}
     $seguir=if($fase -eq 'Reposo'){$reloj.ElapsedMilliseconds -lt 2200}else{@($tareas|Where-Object {!$_.IsCompleted}).Count -gt 0}
    }while($seguir -and $reloj.Elapsed.TotalSeconds -lt 27)
    $reloj.Stop()
@@ -440,18 +545,19 @@ function Prueba-Carga {
    if($total){$vel=$total*8/1e6/$reloj.Elapsed.TotalSeconds;Tramo ('{0,7:N1} Mbps   ' -f $vel) White}
    if(!$datos.Count){Aviso (Texto 'Sin respuestas ICMP. No se puede estimar la latencia.' 'No ICMP replies. Cannot estimate latency.');if(!$total){return};continue}
    $media=($datos|Measure-Object -Average).Average
-   if(!$total){$base=$media}
+   if(!$total){$base=$media;$fiable=(!$fallos -and $datos.Count -ge 5)}
    $delta=$media-$base
    $color=if($delta -gt 30 -or $fallos){'Yellow'}else{'Green'}
    Escribir ((Texto 'Media {0:N0} ms  ({1:+0;-0;0} ms)  Fallos {2}/{3}' 'Average {0:N0} ms  ({1:+0;-0;0} ms)  Missed {2}/{3}') -f $media,$delta,$fallos,($datos.Count+$fallos)) -ForegroundColor $color
-   if($datos.Count -lt 5){Aviso (Texto 'Muy pocas muestras. Repetí antes de decidir.' 'Too few samples. Repeat before deciding.')}
-   elseif($delta -gt 30 -and $total -and !$fallos){
+   if($datos.Count -lt 5 -or $fallos -or !$fiable){$avisar=$true}
+   elseif($delta -gt 30 -and $total){
     $sugerido=[math]::Round($vel*0.9,1)
     Aviso (Texto "Como prueba, usá $sugerido Mbps de $($fase.ToLower()) para las apps de fondo (90 % de esta muestra)." "Try a $sugerido Mbps $($etapa.ToLower()) cap for background apps (90% of this sample).")
-   }elseif($fallos){Aviso (Texto 'Hay respuestas faltantes. Repetí antes de ajustar los límites.' 'Some replies are missing. Repeat before adjusting limits.')}
+   }
    Start-Sleep -Milliseconds 800
   }
-  Escribir (Texto '  Estimación breve frente a 1.1.1.1. No equivale a la nota de Waveform.' '  Short test against 1.1.1.1. Results differ from a Waveform grade.')
+  if($avisar){Aviso (Texto 'Pocas respuestas o pings perdidos. No confirman cortes. Repetí antes de ajustar límites.' 'Too few replies or missed pings. This does not confirm outages. Retest before setting limits.')}
+  Escribir (Texto '  Velocidad estimada hacia Cloudflare. El ping usa la misma ruta de referencia en las tres fases.' '  Estimated speed to Cloudflare. All three phases use the same ping target.')
  }finally{$p.Dispose();$cliente.Dispose()}
 }
 function Salud {
@@ -491,16 +597,17 @@ function Salud {
 }
 $sesion=[Collections.ArrayList]::new()
 function Registrar-Medicion($m,$nombre){
- $validos=@($m|Where-Object Cloudflare -ge 0)
- $val=@($validos|ForEach-Object Cloudflare|Sort-Object)
+ $ref=Referencia-Muestra $m
+ $destino=if($ref){$ref.Destino}else{'—'}
+ $val=@($m|ForEach-Object {$_.$destino}|Where-Object {$_ -ge 0}|Sort-Object)
  $dif=0.0;$pares=0
  for($i=1;$i -lt $m.Count;$i++){
-  if($m[$i].Cloudflare -ge 0 -and $m[$i-1].Cloudflare -ge 0){
-   $dif+=[math]::Abs($m[$i].Cloudflare-$m[$i-1].Cloudflare);$pares++
+  if($ref -and $m[$i].$destino -ge 0 -and $m[$i-1].$destino -ge 0){
+   $dif+=[math]::Abs($m[$i].$destino-$m[$i-1].$destino);$pares++
   }
  }
  $null=$sesion.Add([pscustomobject]@{
-  Fecha=Get-Date -Format 'yyyy-MM-dd HH:mm:ss';Red=$nombre;Muestras=$m.Count
+  Fecha=Get-Date -Format 'yyyy-MM-dd HH:mm:ss';Red=$nombre;Destino=$destino;Muestras=$m.Count
   Mediana=if($val.Count){$val[[math]::Floor($val.Count/2)]}else{'—'}
   P95=if($val.Count){$val[([math]::Ceiling($val.Count*.95)-1)]}else{'—'}
   Variacion=if($pares){[math]::Round($dif/$pares,1)}else{'—'}
@@ -512,15 +619,16 @@ function Historial {
  $file=Join-Path $env:LOCALAPPDATA 'PulsoRed\historial.csv'
  $pasado=@()
  if(Test-Path -LiteralPath $file){$pasado=@(Import-Csv -LiteralPath $file -Encoding UTF8)}
+ foreach($fila in $pasado){if(!$fila.Destino){$fila|Add-Member -NotePropertyName Destino -NotePropertyValue 'Cloudflare' -Force}}
  $todo=@($pasado+$sesion|Sort-Object Fecha -Unique)
  if(!$todo.Count){Aviso (Texto 'Primero medí el ping con la opción 1 de este menú.' 'Measure ping first using option 1 in this menu.');return}
- Titulo (Texto 'Cloudflare  ·  tiempos en ms  ·  fallos ICMP en %' 'Cloudflare  ·  time in ms  ·  missed ICMP replies in %')
+ Titulo (Texto 'Tiempos en ms  ·  fallos ICMP en %' 'Time in ms  ·  missed ICMP replies in %')
  $ultimos=$todo|Select-Object -Last 16
- if($en){$ultimos=$ultimos|Select-Object @{n='Date';e={$_.Fecha}},@{n='Network';e={$_.Red}},@{n='Samples';e={$_.Muestras}},@{n='Median';e={$_.Mediana}},P95,@{n='Jitter';e={$_.Variacion}},@{n='Miss %';e={$_.FallosPct}}}
+ if($en){$ultimos=$ultimos|Select-Object @{n='Date';e={$_.Fecha}},@{n='Network';e={$_.Red}},@{n='Target';e={$_.Destino}},@{n='Samples';e={$_.Muestras}},@{n='Median';e={$_.Mediana}},P95,@{n='Jitter';e={$_.Variacion}},@{n='Miss %';e={$_.FallosPct}}}
  $ultimos|Format-Table -AutoSize|Mostrar-Tabla
  if($todo.Count -gt 1){
   $a=$todo[-2];$b=$todo[-1]
-  if($a.Red -eq $b.Red -and $a.P95 -ne '—' -and $b.P95 -ne '—'){
+  if($a.Red -eq $b.Red -and $a.Destino -eq $b.Destino -and $a.P95 -ne '—' -and $b.P95 -ne '—'){
    Titulo ((Texto 'Cambio de P95 frente a la anterior: {0:+0;-0;0} ms' 'P95 change since last test: {0:+0;-0;0} ms') -f ([int]$b.P95-[int]$a.P95))
   }
  }
@@ -683,6 +791,7 @@ function Perfil{
  }
  Aviso (Texto 'Las reglas anteriores siguen vigentes. Si cerrás la ventana, revisá Inicio → 3 → 6.' 'Existing rules still apply. If you close the window, check Home → 3 → 6.')
  if((Preguntar (Texto '¿Activar este perfil temporal? [s/N]' 'Activate this temporary profile? [y/N]')) -ne $si){return}
+ if($adaptar){$ref=Referencia-Ping}
  $detenido=$false
  $grupos=@();$pct=100;$estado=@{Pct=100;Malas=0;Buenas=0}
  $ping=[Net.NetworkInformation.Ping]::new()
@@ -691,17 +800,15 @@ function Perfil{
   if($adaptar){
    $bg=Nuevo-Temporal $fondo Low $down $up
    $grupos+=$bg
-   $base=@(foreach($i in 1..6){$r=$ping.Send('1.1.1.1',800);if($r.Status -eq 'Success'){$r.RoundtripTime}})
-   if($base.Count -lt 4){throw (Texto 'No hay referencia ICMP fiable para adaptar límites.' 'No reliable ICMP baseline for adaptive limits.')}
-   $umbral=($base|Sort-Object)[1]+30
-   Titulo (Texto "Umbral de ajuste: $umbral ms sobre 1.1.1.1" "Adjustment threshold: $umbral ms to 1.1.1.1")
+   $umbral=$ref.Umbral
+   Titulo (Texto "Umbral de ajuste: $umbral ms" "Adjustment threshold: $umbral ms")
   }
   $fin=(Get-Date).AddMinutes([int]$mins)
   Titulo (Texto "Activo hasta $($fin.ToString('HH:mm:ss')) · 0 para terminar" "Active until $($fin.ToString('HH:mm:ss')) · 0 to stop")
   while((Get-Date) -lt $fin){
    if(Tecla-Volver){$detenido=$true;break}
    if($adaptar){
-    $r=$ping.Send('1.1.1.1',800)
+    $r=$ping.Send($ref.IP,800)
     $uso=@(Aplicaciones|Where-Object Ruta -in $fondo)
     $rx=($uso|Measure-Object Baja -Sum).Sum
     $tx=($uso|Measure-Object Sube -Sum).Sum
@@ -748,7 +855,13 @@ function Restaurar-Red {
   $archivo=Join-Path $env:LOCALAPPDATA ("PulsoRed\dns-"+([guid]$nic.Id).ToString('B')+'.json')
   if(Test-Path -LiteralPath $archivo){Cambiar-Dns $nic (Estado-Dns $nic) '6'}
  }
- Escribir (Texto '  Solo se revisan reglas de PulsoRed y respaldos DNS de placas presentes.' '  Only PulsoRed rules and DNS backups for present adapters are checked.')
+ $marca=Join-Path $env:LOCALAPPDATA 'PulsoRed\tcp-disabled.txt'
+ if((Test-Path -LiteralPath $marca) -and (Estado-Tcp) -eq 'Normal'){
+  if((Preguntar (Texto '¿Volver a desactivar el ajuste TCP global? [s/N]' 'Disable global TCP auto-tuning again? [y/N]')) -eq $si){
+   Ajustar-Tcp Disabled
+   Remove-Item -LiteralPath $marca
+  }
+ }
 }
 function Elegir-Opcion($validas,[switch]$Inicio){
  if($Inicio){Atajo 0 (Texto 'Salir' 'Exit') Yellow}else{Atajo 0 (Texto 'Volver' 'Back') Yellow}
@@ -767,7 +880,7 @@ function Campo($texto){
 function Menu($vista,$wifi=$false){
  $vistaLocal=if($en){@{Inicio='Home';'Opciones avanzadas'='Advanced options';'Prioridades y reglas'='Priorities and rules'}[$vista]}else{$vista}
  $panel=if($vista -eq 'Inicio'){36}elseif($vista -eq 'Opciones avanzadas'){48}else{58}
- $filas=if($vista -eq 'Inicio'){13}else{16}
+ $filas=if($vista -eq 'Inicio'){14}else{16}
  Espacio-Superior $filas
  Cabecera $vistaLocal
  Escribir ''
@@ -778,6 +891,7 @@ function Menu($vista,$wifi=$false){
    (Texto 'Ver consumo por programa' 'View usage by app')
    (Texto 'Prioridades y reglas' 'Priorities and rules')
    (Texto 'Opciones avanzadas' 'Advanced options')
+   (Texto 'Optimizar automáticamente' 'Optimize automatically')
   }
   'Prioridades y reglas'{
    (Texto 'Priorizar una app o limitar su subida (Windows)' 'Prioritize an app or cap its upload (Windows)')
@@ -786,7 +900,7 @@ function Menu($vista,$wifi=$false){
    (Texto 'Ver reglas' 'View rules')
    (Texto 'Quitar una regla de Windows' 'Remove a Windows rule')
    (Texto 'Quitar un grupo de NetLimiter' 'Remove a NetLimiter group')
-   (Texto 'Quitar reglas de PulsoRed y restaurar DNS' 'Remove PulsoRed rules and restore DNS')
+   (Texto 'Recuperación de reglas, DNS y TCP' 'Recover rules, DNS and TCP settings')
   }
   'Opciones avanzadas'{
    (Texto 'Medir ping y detectar cortes' 'Measure ping and detect interruptions')
@@ -799,12 +913,21 @@ function Menu($vista,$wifi=$false){
   }
  }
  for($i=0;$i -lt $items.Count;$i++){
-  $color=if($vista -eq 'Inicio'){@('Green','Cyan','Magenta','Gray')[$i]}
+  $color=if($vista -eq 'Inicio'){@('Green','Cyan','Magenta','Gray','Green')[$i]}
    elseif($vista -eq 'Prioridades y reglas' -and $i -ge 4){'Yellow'}else{'Cyan'}
   Atajo ($i+1) $items[$i] $color
  }
  Escribir ''
  Elegir-Opcion ([string[]](1..$items.Count)) -Inicio:($vista -eq 'Inicio')
+}
+function Referencia-Muestra($m){
+ $datos=foreach($nombre in 'Google','Cloudflare'){
+  $v=@($m|ForEach-Object {$_.$nombre}|Where-Object {$_ -ge 0}|Sort-Object)
+  if($v.Count){
+   [pscustomobject]@{Destino=$nombre;Respuestas=$v.Count;Ping=$v[[math]::Floor($v.Count/2)];Maximo=$v[-1]}
+  }
+ }
+ $datos|Sort-Object @{Expression='Respuestas';Descending=$true},Ping|Select-Object -First 1
 }
 function Resumen-Rapido($m){
  $total=$m.Count
@@ -812,13 +935,7 @@ function Resumen-Rapido($m){
  $sinRed=@($m|Where-Object {$_.Google -lt 0 -and $_.Cloudflare -lt 0}).Count
  $parcial=@($m|Where-Object {($_.Google -lt 0) -xor ($_.Cloudflare -lt 0)}).Count
  # Comparar tiempos del mismo destino para no confundir rutas distintas con picos.
- $datos=foreach($nombre in 'Google','Cloudflare'){
-  $v=@($m|ForEach-Object {$_.$nombre}|Where-Object {$_ -ge 0}|Sort-Object)
-  if($v.Count){
-   [pscustomobject]@{Respuestas=$v.Count;Ping=$v[[math]::Floor($v.Count/2)];Maximo=$v[-1]}
-  }
- }
- $ref=$datos|Sort-Object @{Expression='Respuestas';Descending=$true},Ping|Select-Object -First 1
+ $ref=Referencia-Muestra $m
  if(!$ref){Aviso (Texto 'Sin respuesta de Internet. Probá abrir una página.' 'No internet replies. Try opening a web page.')}
  elseif($sinRed){Aviso (Texto "Internet sin respuesta en $sinRed de $total intentos. Repetí la prueba." "No internet reply in $sinRed of $total attempts. Test again.")}
  elseif($ref.Maximo -gt ($ref.Ping+30)){Aviso (Texto 'Hubo un salto de ping. Podrías notar tirones.' 'Ping spiked. You may notice stuttering.')}
@@ -952,7 +1069,7 @@ function Medir([int]$n,[int]$alerta=50){
  for($i=1;$i -le $n;$i++){
  $tasks=foreach($j in 0..2){$ping[$j].SendPingAsync($dest[$j],900)}
  $ms=foreach($t in $tasks){try{if($t.Result.Status -eq 'Success'){$t.Result.RoundtripTime}else{-1}}catch{-1}}
- $pico=$ms -contains -1 -or $ms[1] -gt $alerta -or $ms[2] -gt $alerta
+ $pico=$ms[0] -notin (0..10) -or (($ms[1] -lt 0 -or $ms[1] -gt $alerta) -and ($ms[2] -lt 0 -or $ms[2] -gt $alerta))
  if($svc -and ($i%3 -eq 1 -or $pico)){
  try{
   $uso=@(Aplicaciones)
@@ -982,8 +1099,8 @@ function Medir([int]$n,[int]$alerta=50){
  }
  if($compacto){Tramo ('{0,9:N2}' -f $down) Cyan}else{Tramo ('{0,11:N2}' -f $down) Cyan}
  Escribir ('{0,9:N2}' -f $up) -ForegroundColor Magenta
- if($i -ge $siguienteAviso -and ($ms -contains -1 -or $ms[1] -gt $alerta -or $ms[2] -gt $alerta)){
-  Aviso (Texto "Muestra $i · latencia superior a $alerta ms o respuesta faltante." "Sample $i · latency above $alerta ms or missing reply.")
+ if($i -ge $siguienteAviso -and $pico){
+  Aviso (Texto "Muestra $i · demora o fallo en el router o en ambos destinos." "Sample $i · router or both targets slow or unresponsive.")
   $siguienteAviso=$i+5
  }
  }
@@ -1018,7 +1135,7 @@ function Medir([int]$n,[int]$alerta=50){
  if($ext.Count){Aviso (Texto "$($ext.Count) picos o fallos simultáneos fuera de la red local. $busy coincidieron con tráfico alto de la PC." "$($ext.Count) simultaneous spikes or failures beyond the local network. $busy coincided with high PC traffic.")
  if($busy){Aviso (Texto 'Probá prioridad alta para tu aplicación principal y baja para las descargas.' 'Try high priority for your main app and low priority for downloads.')}else{Aviso (Texto 'Antes de bajar los límites, revisá otros dispositivos y la conexión de tu proveedor.' 'Check other devices and your ISP connection before lowering limits.')}}
  $aislados=@($m|Where-Object {$_.Cloudflare -lt 0 -or $_.Google -lt 0 -or $_.Cloudflare -gt $alerta -or $_.Google -gt $alerta}).Count
- if(!$ext.Count -and $aislados){Aviso (Texto "Hubo $aislados muestras con demora o fallo externo. Compará otra vez." "$aislados samples had slow or missing external replies. Test again.")}
+ if(!$local -and !$ext.Count -and $aislados){Titulo (Texto "En $aislados muestras falló o tardó un solo destino. Sin fallos simultáneos." "One target was slow or missing in $aislados samples. No simultaneous failures.")}
  if(!$local -and !$aislados){Titulo (Texto 'Sin picos simultáneos. Mantené los ajustes actuales.' 'No simultaneous spikes. Keep your current settings.')}
  if($picos.Count){
   $primero=$picos.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
@@ -1206,6 +1323,7 @@ $vista='Inicio'
    }
    'Inicio/3'{$vista='Prioridades y reglas';continue panelPrincipal}
    'Inicio/4'{$vista='Opciones avanzadas';continue panelPrincipal}
+   'Inicio/5'{Optimizar-Red}
    'Prioridades y reglas/1'{Cabecera (Texto 'Prioridad de Windows' 'Windows priority');Politica-Windows}
    'Prioridades y reglas/2'{Perfil}
    'Prioridades y reglas/3'{Cabecera (Texto 'Nuevo grupo' 'New group');Crear-Regla}
