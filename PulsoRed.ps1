@@ -2,61 +2,125 @@
 $ErrorActionPreference='Stop'
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $svc=$null
-function Ancho {
+$en=$false
+$panel=84
+$ui=@{Col=0}
+function Texto($es,$ingles){if($en){$ingles}else{$es}}
+function Columnas {
  $w=try{$Host.UI.RawUI.WindowSize.Width}catch{0}
- if($w -lt 1){return 78}
- [math]::Min(84,[math]::Max(24,$w-2))
+ if($w -lt 1){return 80}
+ return $w
 }
-function Tramo($texto,$color='Gray'){Write-Host $texto -ForegroundColor $color -NoNewline}
-function Titulo($s){Write-Host "  $s" -ForegroundColor Cyan}
-function Aviso($s){Tramo '  !  ' Yellow; Write-Host $s -ForegroundColor Yellow}
+function Ancho {[math]::Min($panel,[math]::Max(1,(Columnas)-2))}
+# Compartir el margen entre fragmentos de color y recalcularlo en cada línea.
+function Escribir($mensaje,$ForegroundColor='Gray',$BackgroundColor,[switch]$NoNewline){
+ $estilo=@{ForegroundColor=$ForegroundColor}
+ if($BackgroundColor){$estilo.BackgroundColor=$BackgroundColor}
+ $resto=[string]$mensaje
+ while($resto.Length){
+  if(!$ui.Col){
+   $ui.Ancho=Ancho
+   $margen=[int][math]::Max(0,[math]::Floor(((Columnas)-$ui.Ancho)/2))
+   Write-Host (' '*$margen) -NoNewline
+  }
+  $libre=$ui.Ancho-$ui.Col
+  if($libre -lt 1){Write-Host '';$ui.Col=0;continue}
+  $n=[math]::Min($libre,$resto.Length)
+  if($n -lt $resto.Length -and $n -gt 10){
+   $corte=$resto.LastIndexOf(' ',$n-1)
+   if($corte -gt ($n/2)){$n=$corte+1}
+  }
+  Write-Host $resto.Substring(0,$n) @estilo -NoNewline
+  $ui.Col+=$n
+  $resto=$resto.Substring($n)
+  if($resto.Length){Write-Host '';$ui.Col=0}
+ }
+ if(!$NoNewline){Write-Host '';$ui.Col=0}
+}
+function Mostrar-Tabla {
+ $input | Out-String -Stream -Width ([math]::Max(20,(Ancho))) | ForEach-Object {Escribir $_}
+}
+function Espacio-Superior($filas){
+ $alto=try{$Host.UI.RawUI.WindowSize.Height}catch{0}
+ $libres=[math]::Max(0,[math]::Floor(($alto-$filas)/2))
+ if($libres -gt 0){Write-Host ("`n"*[int]$libres) -NoNewline}
+}
+function Elegir-Idioma {
+ $panel=32
+ Clear-Host
+ Espacio-Superior 12
+ Escribir ''
+ Tramo '      ╭╮' Cyan;Escribir ''
+ Tramo '  ────╯╰╮╭──  ' Cyan
+ Tramo 'PULSO' White;Escribir 'RED' -ForegroundColor Cyan
+ Titulo '      ╰╯'
+ Escribir ''
+ Linea 'IDIOMA / LANGUAGE'
+ Atajo 1 'Español'
+ Atajo 2 'English'
+ Escribir ''
+ Atajo 0 'Salir / Exit' Yellow
+ do{$id=Preguntar 'Opción / Choice' -Menu}until($id -in '0','1','2')
+ return $id
+}
+function Tramo($texto,$color='Gray'){Escribir $texto -ForegroundColor $color -NoNewline}
+function Titulo($s){Escribir "  $s" -ForegroundColor Cyan}
+function Aviso($s){Tramo '  !  ' Yellow; Escribir $s -ForegroundColor Yellow}
 function Preguntar($s,[switch]$Menu){
- Tramo '  ›  ' Cyan
+ if($s.Length+8 -gt (Ancho)){Escribir $s;Tramo '  ›  ' Cyan;$s=''}else{Tramo '  ›  ' Cyan}
  $valor=(Read-Host $s).Trim()
+ $ui.Col=0
  if($valor -eq '0' -and !$Menu){throw [OperationCanceledException]::new()}
  return $valor
 }
 function Linea($nombre,$color='Cyan'){
  Tramo "  $nombre  " $color
- Write-Host ('─'*[math]::Max(0,((Ancho)-4-$nombre.Length))) -ForegroundColor DarkGray
+ Escribir ('─'*[math]::Max(0,((Ancho)-4-$nombre.Length))) -ForegroundColor DarkGray
 }
 function Cabecera($vista){
- Write-Host ''
- if((Ancho) -ge 57){
+ Escribir ''
+ if((Ancho) -ge [math]::Max(36,25+$vista.Length)){
   Tramo '      ╭╮      ' Cyan
   Tramo 'PULSO' White; Tramo 'RED' Cyan
-  Write-Host ('  /  '+$vista) -ForegroundColor Gray
+  Escribir ('  /  '+$vista) -ForegroundColor Gray
   Tramo '  ────╯╰╮╭──  ' Cyan
-  Write-Host 'Red y ancho de banda' -ForegroundColor DarkGray
+  Escribir (Texto 'Red y ancho de banda' 'Network and bandwidth') -ForegroundColor DarkGray
   Titulo '      ╰╯'
  }else{Titulo "PULSORED  /  $vista"}
 }
 function Atajo($id,$texto,$color='Cyan'){
  Tramo '  '
- Write-Host " $id " -ForegroundColor Black -BackgroundColor $color -NoNewline
- Write-Host "  $texto" -ForegroundColor White
+ Escribir " $id " -ForegroundColor Black -BackgroundColor $color -NoNewline
+ Escribir "  $texto" -ForegroundColor White
 }
+if(!$Prueba){
+ $idioma=Elegir-Idioma
+ if($idioma -eq '0'){return}
+ $en=$idioma -eq '2'
+}
+$si=Texto 's' 'y'
+$camposRegla=if($en){@(@{n='Filter';e={$_.Filtro}},@{n='Rule';e={$_.Regla}},@{n='Active';e={$_.Activa}})}else{@('Filtro','Regla','Activa')}
 # Perfiles IPv4. El número del menú es estable aunque cambie el ranking.
 $perfiles=@(
  [pscustomobject]@{Id='1';Nombre='Cloudflare';IPs=@('1.1.1.1','1.0.0.1');Nota='General'}
  [pscustomobject]@{Id='2';Nombre='Google';IPs=@('8.8.8.8','8.8.4.4');Nota='General'}
- [pscustomobject]@{Id='3';Nombre='Quad9';IPs=@('9.9.9.9','149.112.112.112');Nota='Bloqueo de amenazas'}
+ [pscustomobject]@{Id='3';Nombre='Quad9';IPs=@('9.9.9.9','149.112.112.112');Nota=(Texto 'Bloqueo de amenazas' 'Threat protection')}
  [pscustomobject]@{Id='10';Nombre='OpenDNS';IPs=@('208.67.222.222','208.67.220.220');Nota='OpenDNS Home'}
- [pscustomobject]@{Id='11';Nombre='Control D';IPs=@('76.76.2.0','76.76.10.0');Nota='Sin filtros'}
- [pscustomobject]@{Id='12';Nombre='AdGuard';IPs=@('94.140.14.14','94.140.15.15');Nota='Anuncios y rastreo'}
- [pscustomobject]@{Id='13';Nombre='CleanBrowsing';IPs=@('185.228.168.9','185.228.169.9');Nota='Bloqueo de amenazas'}
+ [pscustomobject]@{Id='11';Nombre='Control D';IPs=@('76.76.2.0','76.76.10.0');Nota=(Texto 'Sin filtros' 'Unfiltered')}
+ [pscustomobject]@{Id='12';Nombre='AdGuard';IPs=@('94.140.14.14','94.140.15.15');Nota=(Texto 'Anuncios y rastreo' 'Ads and trackers')}
+ [pscustomobject]@{Id='13';Nombre='CleanBrowsing';IPs=@('185.228.168.9','185.228.169.9');Nota=(Texto 'Bloqueo de amenazas' 'Security filter')}
 )
 function Estado-Dns($nic){
  $idx=$nic.GetIPProperties().GetIPv4Properties().Index
  $obj=Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4
- if(!$obj -or $obj.InterfaceAlias -ne $nic.Name){throw 'La interfaz cambió. Volvé a abrir DNS.'}
+ if(!$obj -or $obj.InterfaceAlias -ne $nic.Name){throw (Texto 'La interfaz cambió. Volvé a abrir DNS.' 'The adapter changed. Reopen DNS.')}
  $guid=([guid]$nic.Id).ToString('B')
  $reg=Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
  $auto=[string]::IsNullOrWhiteSpace($reg.NameServer)
  [pscustomobject]@{Id=$guid;Indice=$idx;Wifi=($nic.NetworkInterfaceType -eq 'Wireless80211');Nombre=$nic.Name;Auto=$auto;IPs=@($obj.ServerAddresses|Where-Object {$_});Objeto=$obj}
 }
 function Describir-Dns($cfg){
- $modo=if($cfg.Auto){'Automático'}else{'Manual'}
+ $modo=if($cfg.Auto){(Texto 'Automático' 'Automatic')}else{'Manual'}
  "$modo  ·  $($cfg.IPs -join '  /  ')"
 }
 function Consultar-Dns($ip,$dominio){
@@ -98,17 +162,17 @@ function Elegir-Dns($orden){
 }
 function Comparar-Dns($cfg){
  $opciones=@($perfiles)
- if($cfg.IPs.Count){$opciones=@([pscustomobject]@{Id='—';Nombre='Actual';IPs=$cfg.IPs;Nota='Configuración actual'})+$opciones}
+ if($cfg.IPs.Count){$opciones=@([pscustomobject]@{Id='—';Nombre=(Texto 'Actual' 'Current');IPs=$cfg.IPs;Nota=(Texto 'Configuración actual' 'Current settings')})+$opciones}
  $dominios='example.com.','www.microsoft.com.','github.com.','www.wikipedia.org.','www.mozilla.org.'
  $tiempos=@{}
  $lista=@($opciones | ForEach-Object {$_.IPs} | Select-Object -Unique)
  $tipo=if($cfg.Wifi){'Wi-Fi'}else{'IPv4'}
- Linea "PRUEBA DNS  /  $tipo  ·  $($cfg.Nombre)"
- Write-Host '  Cinco dominios por servidor. No se cambia la configuración.'
+ Linea (Texto "PRUEBA DNS  /  $tipo  ·  $($cfg.Nombre)" "DNS TEST  /  $tipo  ·  $($cfg.Nombre)")
+ Escribir (Texto '  Cinco dominios por servidor. No se cambia la configuración.' '  Five domains per server. No settings will change.')
  foreach($ip in $lista){
   $tiempos[$ip]=@()
   if(!(Ruta-Dns $ip $cfg)){
-   Aviso "Windows no enruta $ip por $($cfg.Nombre). Elegí la placa activa en 9."
+   Aviso (Texto "Windows no enruta $ip por $($cfg.Nombre). Elegí la placa activa en 9." "Windows does not route $ip through $($cfg.Nombre). Select the active adapter with 9.")
    return
   }
  }
@@ -116,85 +180,85 @@ function Comparar-Dns($cfg){
  $paso=0
  foreach($d in $dominios){
   $paso++
-  Tramo "  $paso/5  " Cyan;Write-Host $d
+  Tramo "  $paso/5  " Cyan;Escribir $d
   foreach($ip in ($lista|Get-Random -Count $lista.Count)){
-   if(!(Ruta-Dns $ip $cfg)){Aviso 'Cambió la ruta durante la prueba. Repetí la comparación.';return}
+   if(!(Ruta-Dns $ip $cfg)){Aviso (Texto 'Cambió la ruta durante la prueba. Repetí la comparación.' 'The route changed during the test. Run the comparison again.');return}
    $tiempos[$ip]+=(Consultar-Dns $ip $d)
   }
  }
  $orden=@(Puntuar-Dns $opciones $tiempos $dominios.Count|Sort-Object @{Expression='Exito';Descending=$true},Costo)
- Linea 'DNS  /  TIEMPO EN MS'
- Write-Host '   #  Proveedor        OK   Mediana     P90'
+ Linea (Texto 'DNS  /  TIEMPO EN MS' 'DNS  /  TIME IN MS')
+ Escribir (Texto '   #  Proveedor        OK   Mediana     P90' '   #  Provider         OK    Median     P90')
  foreach($r in $orden){
-  $val=if($r.OK){'{0,9:N1}{1,8:N1}' -f $r.Mediana,$r.P90}else{'   Sin respuesta'}
+  $val=if($r.OK){'{0,9:N1}{1,8:N1}' -f $r.Mediana,$r.P90}else{(Texto '   Sin respuesta' '   No response')}
   $color=if($r.Exito -eq 1){'Green'}else{'Yellow'}
-  Write-Host ('  {0,2}  {1,-14}{2,5}{3}' -f $r.Id,$r.Nombre,"$($r.OK)/$($r.Total)",$val) -ForegroundColor $color
+  Escribir ('  {0,2}  {1,-14}{2,5}{3}' -f $r.Id,$r.Nombre,"$($r.OK)/$($r.Total)",$val) -ForegroundColor $color
  }
  $mejor=Elegir-Dns $orden
- if(!$mejor){Aviso 'Ningún perfil respondió a todo. Repetí antes de cambiar.'}
- elseif($mejor.Id -eq '—'){Titulo "Recomendación para $($cfg.Nombre): mantené tu DNS actual."}
+ if(!$mejor){Aviso (Texto 'Ningún perfil respondió a todo. Repetí antes de cambiar.' 'No provider answered every query. Test again before switching.')}
+ elseif($mejor.Id -eq '—'){Titulo (Texto "Recomendación para $($cfg.Nombre): mantené tu DNS actual." "Recommendation for $($cfg.Nombre): keep your current DNS.")}
  else{
-  Titulo "Recomendado para $($cfg.Nombre): $($mejor.Nombre)  ·  opción $($mejor.Id)"
-  Write-Host "  $($mejor.Nota). Para aplicarlo, elegí su número en el menú DNS."
+  Titulo (Texto "Recomendado para $($cfg.Nombre): $($mejor.Nombre)  ·  opción $($mejor.Id)" "Best for $($cfg.Nombre): $($mejor.Nombre)  ·  option $($mejor.Id)")
+  Escribir (Texto "  $($mejor.Nota). Para aplicarlo, elegí su número en el menú DNS." "  $($mejor.Nota). Select its number in the DNS menu to apply it.")
  }
- Write-Host '  Se priorizan respuestas completas y luego mediana y P90.'
- Write-Host '  La caché influye. El DNS no mide la señal ni el ping de un juego.'
+ Escribir (Texto '  Se priorizan respuestas completas y luego mediana y P90.' '  Ranked by response rate, then median and P90.')
+ Escribir (Texto '  La caché influye. El DNS no mide la señal ni el ping de un juego.' '  Caching affects results. DNS does not measure signal strength or game ping.')
 }
 function Validar-IPs($valores){
- if(!$valores.Count){throw 'Falta una dirección IPv4.'}
+ if(!$valores.Count){throw (Texto 'Falta una dirección IPv4.' 'An IPv4 address is required.')}
  foreach($v in $valores){
   $ip=$null
-  if($v -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or ![ipaddress]::TryParse($v,[ref]$ip) -or $ip.ToString() -ne $v -or $ip.GetAddressBytes()[0] -eq 0 -or $ip.GetAddressBytes()[0] -ge 224){throw "IPv4 inválida: $v"}
+  if($v -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or ![ipaddress]::TryParse($v,[ref]$ip) -or $ip.ToString() -ne $v -or $ip.GetAddressBytes()[0] -eq 0 -or $ip.GetAddressBytes()[0] -ge 224){throw (Texto "IPv4 inválida: $v" "Invalid IPv4 address: $v")}
  }
- if(@($valores|Select-Object -Unique).Count -ne $valores.Count){throw 'Los servidores deben ser distintos.'}
+ if(@($valores|Select-Object -Unique).Count -ne $valores.Count){throw (Texto 'Los servidores deben ser distintos.' 'The servers must be different.')}
 }
 function Aplicar-Dns($nic,$destino){
  $actual=Estado-Dns $nic
- if($destino.Id -ne $actual.Id){throw 'El respaldo pertenece a otra placa.'}
+ if($destino.Id -ne $actual.Id){throw (Texto 'El respaldo pertenece a otra placa.' 'This backup belongs to another adapter.')}
  if($destino.Auto){Set-DnsClientServerAddress -InputObject $actual.Objeto -ResetServerAddresses -ErrorAction Stop}
  else{
   Validar-IPs $destino.IPs
   Set-DnsClientServerAddress -InputObject $actual.Objeto -ServerAddresses ([string[]]$destino.IPs) -ErrorAction Stop
  }
  $nuevo=Estado-Dns $nic
- if($nuevo.Auto -ne $destino.Auto -or (!$destino.Auto -and ($nuevo.IPs -join ',') -ne ($destino.IPs -join ','))){throw 'Windows no confirmó el ajuste solicitado.'}
+ if($nuevo.Auto -ne $destino.Auto -or (!$destino.Auto -and ($nuevo.IPs -join ',') -ne ($destino.IPs -join ','))){throw (Texto 'Windows no confirmó el ajuste solicitado.' 'Windows did not confirm the requested settings.')}
 }
 function Cambiar-Dns($nic,$cfg,$op){
- if(!$admin){throw 'Para cambiar DNS, ejecutá PowerShell como administrador.'}
+ if(!$admin){throw (Texto 'Para cambiar DNS, ejecutá PowerShell como administrador.' 'Run PowerShell as administrator to change DNS.')}
  $archivo=Join-Path $env:LOCALAPPDATA ("PulsoRed\dns-"+$cfg.Id+'.json')
  $destino=[pscustomobject]@{Id=$cfg.Id;Auto=($op -eq '5');IPs=@()}
  switch($op){
   '4'{
-   $dos=Campo 'DNS IPv4 principal y opcional secundario, separados por coma'
+   $dos=Campo (Texto 'DNS IPv4 principal y opcional secundario, separados por coma' 'Primary and optional secondary IPv4 DNS, separated by a comma')
    $destino.IPs=@($dos -split '\s*,\s*')
-   if($destino.IPs.Count -gt 2){throw 'Elegí hasta dos servidores.'}
+   if($destino.IPs.Count -gt 2){throw (Texto 'Elegí hasta dos servidores.' 'Choose up to two servers.')}
   }
   '6'{
-   if(!(Test-Path -LiteralPath $archivo)){throw 'Todavía no hay un respaldo de esta placa.'}
+   if(!(Test-Path -LiteralPath $archivo)){throw (Texto 'Todavía no hay un respaldo de esta placa.' 'No backup exists for this adapter yet.')}
    $destino=Get-Content -LiteralPath $archivo -Raw -Encoding UTF8|ConvertFrom-Json
-   if($destino.Id -ne $cfg.Id -or $destino.Auto -isnot [bool]){throw 'Respaldo inválido.'}
+   if($destino.Id -ne $cfg.Id -or $destino.Auto -isnot [bool]){throw (Texto 'Respaldo inválido.' 'Invalid backup.')}
   }
   '5'{}
   default{
    $perfil=$perfiles|Where-Object Id -eq $op
-   if(!$perfil){throw 'Perfil inexistente.'}
+   if(!$perfil){throw (Texto 'Perfil inexistente.' 'Profile not found.')}
    $destino.IPs=$perfil.IPs
   }
  }
  if(!$destino.Auto){Validar-IPs $destino.IPs}
  Titulo "$($cfg.Nombre)  /  DNS IPv4"
- Write-Host "  Antes    $(Describir-Dns $cfg)"
- Write-Host "  Después  $(Describir-Dns $destino)"
- Aviso 'El proveedor elegido podrá recibir consultas DNS. Puede afectar nombres internos y VPN.'
- Write-Host '  Se conserva IPv6. El cambio de Windows persiste al salir.'
- if((Preguntar '¿Aplicar y verificar? [s/N]') -ne 's'){return}
+ Escribir (Texto "  Antes    $(Describir-Dns $cfg)" "  Before   $(Describir-Dns $cfg)")
+ Escribir (Texto "  Después  $(Describir-Dns $destino)" "  After    $(Describir-Dns $destino)")
+ Aviso (Texto 'El proveedor elegido podrá recibir consultas DNS. Puede afectar nombres internos y VPN.' 'The provider may receive DNS queries. Internal names and VPNs may be affected.')
+ Escribir (Texto '  Se conserva IPv6. El cambio de Windows persiste al salir.' '  IPv6 stays unchanged. Windows keeps these settings after exit.')
+ if((Preguntar (Texto '¿Aplicar y verificar? [s/N]' 'Apply and verify? [y/N]')) -ne $si){return}
  if($op -notin '5','6'){
   foreach($ip in $destino.IPs){
-   if((Consultar-Dns $ip 'example.com.') -lt 0 -and (Consultar-Dns $ip 'www.microsoft.com.') -lt 0){throw "$ip no respondió. Se conserva la configuración."}
+   if((Consultar-Dns $ip 'example.com.') -lt 0 -and (Consultar-Dns $ip 'www.microsoft.com.') -lt 0){throw (Texto "$ip no respondió. Se conserva la configuración." "$ip did not respond. Settings unchanged.")}
   }
  }
  $antes=Estado-Dns $nic
- if((Describir-Dns $antes) -ne (Describir-Dns $cfg)){throw 'La configuración cambió. Revisala de nuevo.'}
+ if((Describir-Dns $antes) -ne (Describir-Dns $cfg)){throw (Texto 'La configuración cambió. Revisala de nuevo.' 'Settings changed. Check again.')}
  if(!(Test-Path -LiteralPath $archivo)){
   $null=New-Item -ItemType Directory -Path (Split-Path $archivo) -Force
   $copia=[pscustomobject]@{Id=$cfg.Id;Auto=$cfg.Auto;IPs=$cfg.IPs}
@@ -206,19 +270,19 @@ function Cambiar-Dns($nic,$cfg,$op){
   if($op -ne '6'){
    $ok=$false
    foreach($ip in $final.IPs){if((Consultar-Dns $ip 'example.com.') -ge 0 -or (Consultar-Dns $ip 'www.microsoft.com.') -ge 0){$ok=$true;break}}
-   if(!$ok){throw 'No hubo resolución de prueba.'}
+   if(!$ok){throw (Texto 'No hubo resolución de prueba.' 'The test lookup failed.')}
   }
  }catch{
   $motivo=$_.Exception.Message
-  try{Aplicar-Dns $nic $antes}catch{throw "Falló la recuperación. Revisá DNS en Windows. Respaldo: $archivo"}
-  throw "$motivo Se restauró el estado anterior."
+  try{Aplicar-Dns $nic $antes}catch{throw (Texto "Falló la recuperación. Revisá DNS en Windows. Respaldo: $archivo" "Recovery failed. Check Windows DNS settings. Backup: $archivo")}
+  throw (Texto "$motivo Se restauró el estado anterior." "$motivo Previous settings restored.")
  }
- Titulo "Configuración verificada · $(Describir-Dns $final)"
+ Titulo (Texto "Configuración verificada · $(Describir-Dns $final)" "Settings verified · $(Describir-Dns $final)")
 }
 function Panel-Dns {
  try{$nic=(Ruta).nic}catch{
   $nic=[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object {$_.NetworkInterfaceType -in 'Ethernet','Wireless80211' -and $_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)}|Select-Object -First 1
-  if(!$nic){throw 'No se encontró una interfaz IPv4.'}
+  if(!$nic){throw (Texto 'No se encontró una interfaz IPv4.' 'No IPv4 adapter found.')}
  }
  while($true){
   Clear-Host
@@ -226,35 +290,35 @@ function Panel-Dns {
   $cfg=Estado-Dns $nic
   Titulo "$($nic.Name)  ·  IPv4  ·  $(Describir-Dns $cfg)"
   $v6=(Get-DnsClientServerAddress -InterfaceIndex $cfg.Indice -AddressFamily IPv6).ServerAddresses
-  if($v6){Write-Host "  IPv6 sin cambios  ·  $($v6 -join ' / ')"}
-  Write-Host ''
-  Linea 'ELEGÍ UN PROVEEDOR'
+  if($v6){Escribir (Texto "  IPv6 sin cambios  ·  $($v6 -join ' / ')" "  IPv6 unchanged  ·  $($v6 -join ' / ')")}
+  Escribir ''
+  Linea (Texto 'ELEGÍ UN PROVEEDOR' 'CHOOSE A PROVIDER')
   foreach($p in $perfiles){
    $label=if((Ancho) -ge 74){'{0,-14} {1,-32} {2}' -f $p.Nombre,($p.IPs -join ' / '),$p.Nota}else{"$($p.Nombre) · $($p.Nota)"}
    Atajo $p.Id.PadLeft(2) $label
   }
-  Atajo 4 'Ingresar servidores IPv4 propios'
-  Atajo 5 'Volver a DNS automático (DHCP)'
-  Atajo 6 'Restaurar el primer respaldo de esta placa' Yellow
-  Write-Host ''
-  Linea 'HERRAMIENTAS' Magenta
-  Atajo 7 'Recomendar DNS para esta conexión' Magenta
-  Atajo 8 'Vaciar la caché DNS de Windows' Magenta
-  Atajo 9 'Elegir otra placa de red' Magenta
-  if(!$admin){Aviso 'Para editar, abrí PowerShell como administrador.'}
+  Atajo 4 (Texto 'Ingresar servidores IPv4 propios' 'Enter custom IPv4 servers')
+  Atajo 5 (Texto 'Volver a DNS automático (DHCP)' 'Use automatic DNS (DHCP)')
+  Atajo 6 (Texto 'Restaurar el primer respaldo de esta placa' 'Restore the first backup for this adapter') Yellow
+  Escribir ''
+  Linea (Texto 'HERRAMIENTAS' 'TOOLS') Magenta
+  Atajo 7 (Texto 'Recomendar DNS para esta conexión' 'Find the best DNS for this connection') Magenta
+  Atajo 8 (Texto 'Vaciar la caché DNS de Windows' 'Clear the Windows DNS cache') Magenta
+  Atajo 9 (Texto 'Elegir otra placa de red' 'Choose another network adapter') Magenta
+  if(!$admin){Aviso (Texto 'Para editar, abrí PowerShell como administrador.' 'Run PowerShell as administrator to edit settings.')}
   $op=Elegir-Opcion ([string[]](1..13))
   try{
    switch($op){
     '0'{return}
     '7'{Comparar-Dns $cfg}
-    '8'{if((Preguntar '¿Vaciar la caché DNS de esta PC? [s/N]') -eq 's'){Clear-DnsClientCache;Titulo 'Caché vaciada.'}}
+    '8'{if((Preguntar (Texto '¿Vaciar la caché DNS de esta PC? [s/N]' 'Clear the DNS cache on this PC? [y/N]')) -eq $si){Clear-DnsClientCache;Titulo (Texto 'Caché vaciada.' 'Cache cleared.')}}
     '9'{
      $placas=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object {$_.NetworkInterfaceType -ne 'Loopback' -and $_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)})
-     for($j=0;$j -lt $placas.Count;$j++){Write-Host "  $($j+1)  $($placas[$j].Name)  $($placas[$j].OperationalStatus)"}
-     $k=Campo 'Placa'
+     for($j=0;$j -lt $placas.Count;$j++){Escribir "  $($j+1)  $($placas[$j].Name)  $($placas[$j].OperationalStatus)"}
+     $k=Campo (Texto 'Placa' 'Adapter')
      if($k -match '^[1-9]\d{0,3}$' -and [int]$k -le $placas.Count){$otra=$placas[([int]$k-1)];$null=Estado-Dns $otra;$nic=$otra}
     }
-    default{if($op -in $perfiles.Id -or $op -in '4','5','6'){Cambiar-Dns $nic $cfg $op}else{Aviso 'Opción inválida.'}}
+    default{if($op -in $perfiles.Id -or $op -in '4','5','6'){Cambiar-Dns $nic $cfg $op}else{Aviso (Texto 'Opción inválida.' 'Invalid option.')}}
    }
   }catch [OperationCanceledException]{continue}
   catch{Aviso $_.Exception.GetBaseException().Message}
@@ -263,12 +327,12 @@ function Panel-Dns {
 }
 function Prueba-Carga {
  Clear-Host
- Cabecera 'Latencia bajo carga'
+ Cabecera (Texto 'Latencia bajo carga' 'Latency under load')
  $red=Ruta
- Aviso 'Puede causar tirones. Evitá hacerla en partidas o llamadas.'
- Write-Host '  Cloudflare · 40 MB de descarga y 12 MB de subida de ceros, más cabeceras.'
- Write-Host '  El tráfico cuenta para tu plan. La prueba no cambia las reglas.'
- if((Preguntar '¿Empezar la prueba? [s/N]') -ne 's'){return}
+ Aviso (Texto 'Puede causar tirones. Evitá hacerla en partidas o llamadas.' 'This may cause lag. Avoid running during games or calls.')
+ Escribir (Texto '  Cloudflare · 40 MB de descarga y 12 MB de subida de ceros, más cabeceras.' '  Cloudflare · 40 MB download and 12 MB upload of zeros, plus headers.')
+ Escribir (Texto '  El tráfico cuenta para tu plan. La prueba no cambia las reglas.' '  Counts toward your data plan. No rules will change.')
+ if((Preguntar (Texto '¿Empezar la prueba? [s/N]' 'Start the test? [y/N]')) -ne $si){return}
  Add-Type -AssemblyName System.Net.Http
  $handler=[Net.Http.HttpClientHandler]::new()
  $handler.AllowAutoRedirect=$false
@@ -278,7 +342,8 @@ function Prueba-Carga {
  $base=$null
  try{
   foreach($fase in 'Reposo','Descarga','Subida'){
-   Tramo ('  '+$fase.PadRight(11)) Cyan
+   $etapa=if($en){@{Reposo='Idle';Descarga='Download';Subida='Upload'}[$fase]}else{$fase}
+   Tramo ('  '+$etapa.PadRight(11)) Cyan
    $datos=@();$total=0;$tareas=@();$fallos=0
    $reloj=[Diagnostics.Stopwatch]::StartNew()
    if($fase -ne 'Reposo'){
@@ -297,32 +362,32 @@ function Prueba-Carga {
    }while($seguir -and $reloj.Elapsed.TotalSeconds -lt 27)
    $reloj.Stop()
    foreach($t in $tareas){
-    if($t.Status -ne 'RanToCompletion' -or !$t.Result.IsSuccessStatusCode){throw 'Cloudflare no completó la transferencia. Reintentá más tarde.'}
+    if($t.Status -ne 'RanToCompletion' -or !$t.Result.IsSuccessStatusCode){throw (Texto 'Cloudflare no completó la transferencia. Reintentá más tarde.' 'Cloudflare did not finish the transfer. Try again later.')}
     try{
      if($fase -eq 'Descarga'){$total+=$t.Result.Content.ReadAsByteArrayAsync().Result.Length}else{$total+=6000000}
     }finally{$t.Result.Dispose()}
    }
-   if($fase -eq 'Descarga' -and $total -ne 40000000){throw 'Descarga incompleta.'}
+   if($fase -eq 'Descarga' -and $total -ne 40000000){throw (Texto 'Descarga incompleta.' 'Incomplete download.')}
    if($total){$vel=$total*8/1e6/$reloj.Elapsed.TotalSeconds;Tramo ('{0,7:N1} Mbps   ' -f $vel) White}
-   if(!$datos.Count){Aviso 'Sin respuestas ICMP. No se puede estimar la latencia.';if(!$total){return};continue}
+   if(!$datos.Count){Aviso (Texto 'Sin respuestas ICMP. No se puede estimar la latencia.' 'No ICMP replies. Cannot estimate latency.');if(!$total){return};continue}
    $media=($datos|Measure-Object -Average).Average
    if(!$total){$base=$media}
    $delta=$media-$base
    $color=if($delta -gt 30 -or $fallos){'Yellow'}else{'Green'}
-   Write-Host ('Media {0:N0} ms  ({1:+0;-0;0} ms)  Fallos {2}/{3}' -f $media,$delta,$fallos,($datos.Count+$fallos)) -ForegroundColor $color
-   if($datos.Count -lt 5){Aviso 'Muy pocas muestras. Repetí antes de decidir.'}
+   Escribir ((Texto 'Media {0:N0} ms  ({1:+0;-0;0} ms)  Fallos {2}/{3}' 'Average {0:N0} ms  ({1:+0;-0;0} ms)  Missed {2}/{3}') -f $media,$delta,$fallos,($datos.Count+$fallos)) -ForegroundColor $color
+   if($datos.Count -lt 5){Aviso (Texto 'Muy pocas muestras. Repetí antes de decidir.' 'Too few samples. Repeat before deciding.')}
    elseif($delta -gt 30 -and $total -and !$fallos){
     $sugerido=[math]::Round($vel*0.9,1)
-    Aviso "Como prueba, usá $sugerido Mbps de $($fase.ToLower()) para las apps de fondo (90 % de esta muestra)."
-   }elseif($fallos){Aviso 'Hay respuestas faltantes. Repetí antes de ajustar los límites.'}
+    Aviso (Texto "Como prueba, usá $sugerido Mbps de $($fase.ToLower()) para las apps de fondo (90 % de esta muestra)." "Try a $sugerido Mbps $($etapa.ToLower()) cap for background apps (90% of this sample).")
+   }elseif($fallos){Aviso (Texto 'Hay respuestas faltantes. Repetí antes de ajustar los límites.' 'Some replies are missing. Repeat before adjusting limits.')}
    Start-Sleep -Milliseconds 800
   }
-  Write-Host '  Estimación breve frente a 1.1.1.1. No equivale a la nota de Waveform.'
+  Escribir (Texto '  Estimación breve frente a 1.1.1.1. No equivale a la nota de Waveform.' '  Short test against 1.1.1.1. Results differ from a Waveform grade.')
  }finally{$p.Dispose();$cliente.Dispose()}
 }
 function Salud {
  Clear-Host
- Cabecera 'Estado de la red'
+ Cabecera (Texto 'Estado de la red' 'Network status')
  $red=Ruta
  $nic=$red.nic
  $cfg=Estado-Dns $nic
@@ -330,29 +395,29 @@ function Salud {
  $stats=$nic.GetIPv4Statistics()
  $errores=$stats.IncomingPacketsWithErrors+$stats.OutgoingPacketsWithErrors
  $descartes=$stats.IncomingPacketsDiscarded+$stats.OutgoingPacketsDiscarded
- Write-Host "  $($nic.Description)"
- Write-Host "  MTU $($ip.NlMtu)  ·  DHCP $($ip.Dhcp)  ·  Métrica $($ip.InterfaceMetric)"
- Write-Host "  DNS IPv4  $(Describir-Dns $cfg)"
- Write-Host "  Contadores acumulados  ·  Errores $errores  ·  Descartes $descartes"
- if($errores -or $descartes){Aviso 'Repetí la revisión. Si aumentan los errores, revisá el cable o la señal.'}
- Linea 'CONECTIVIDAD'
+ Escribir "  $($nic.Description)"
+ Escribir (Texto "  MTU $($ip.NlMtu)  ·  DHCP $($ip.Dhcp)  ·  Métrica $($ip.InterfaceMetric)" "  MTU $($ip.NlMtu)  ·  DHCP $($ip.Dhcp)  ·  Metric $($ip.InterfaceMetric)")
+ Escribir "  DNS IPv4  $(Describir-Dns $cfg)"
+ Escribir (Texto "  Contadores acumulados  ·  Errores $errores  ·  Descartes $descartes" "  Totals  ·  Errors $errores  ·  Discards $descartes")
+ if($errores -or $descartes){Aviso (Texto 'Repetí la revisión. Si aumentan los errores, revisá el cable o la señal.' 'Test again. If errors increase, check the cable or signal.')}
+ Linea (Texto 'CONECTIVIDAD' 'CONNECTIVITY')
  foreach($h in @($red.gw,'1.1.1.1','8.8.8.8')){
   $p=[Net.NetworkInformation.Ping]::new()
-  try{$r=$p.Send($h,1000);if($r.Status -eq 'Success'){Titulo "$h   $($r.RoundtripTime) ms"}else{Aviso "$h  $($r.Status)"}}catch{Aviso "$h sin respuesta"}finally{$p.Dispose()}
+  try{$r=$p.Send($h,1000);if($r.Status -eq 'Success'){Titulo "$h   $($r.RoundtripTime) ms"}else{Aviso "$h  $($r.Status)"}}catch{Aviso (Texto "$h sin respuesta" "$h did not respond")}finally{$p.Dispose()}
  }
  foreach($servidor in $cfg.IPs){
   $ms=Consultar-Dns $servidor 'example.com.'
-  if($ms -lt 0){Aviso "DNS $servidor sin respuesta. Probá DNS → 7."}else{Titulo "DNS $servidor   $ms ms"}
+  if($ms -lt 0){Aviso (Texto "DNS $servidor sin respuesta. Probá DNS → 7." "DNS $servidor did not respond. Try DNS → 7.")}else{Titulo "DNS $servidor   $ms ms"}
  }
  if($nic.NetworkInterfaceType -eq 'Wireless80211'){
-  Write-Host '  Si la señal fluctúa, compará las mediciones cerca del router.'
- }else{Write-Host '  La velocidad de enlace local no mide la velocidad de Internet.'}
- Linea 'HERRAMIENTAS DE WINDOWS'
- Atajo 1 'Abrir conexiones de red'
- Atajo 2 'Ver ruta hasta Cloudflare (máximo 10 saltos)'
+  Escribir (Texto '  Si la señal fluctúa, compará las mediciones cerca del router.' '  If the signal varies, compare readings closer to the router.')
+ }else{Escribir (Texto '  La velocidad de enlace local no mide la velocidad de Internet.' '  Local link speed does not measure internet speed.')}
+ Linea (Texto 'HERRAMIENTAS DE WINDOWS' 'WINDOWS TOOLS')
+ Atajo 1 (Texto 'Abrir conexiones de red' 'Open Network Connections')
+ Atajo 2 (Texto 'Ver ruta hasta Cloudflare (máximo 10 saltos)' 'Trace the route to Cloudflare (up to 10 hops)')
  switch(Elegir-Opcion @('1','2')){
   '1'{Start-Process -FilePath "$env:windir\System32\control.exe" -ArgumentList 'ncpa.cpl' -WindowStyle Normal}
-  '2'{tracert.exe -d -h 10 -w 600 1.1.1.1;Aviso 'Un salto sin respuesta puede filtrar ICMP. Revisá el destino final.';Esperar-Volver}
+  '2'{tracert.exe -d -h 10 -w 600 1.1.1.1 | ForEach-Object {Escribir $_};Aviso (Texto 'Un salto sin respuesta puede filtrar ICMP. Revisá el destino final.' 'A hop may filter ICMP. Check the final destination.');Esperar-Volver}
  }
 }
 $sesion=[Collections.ArrayList]::new()
@@ -374,21 +439,23 @@ function Registrar-Medicion($m,$nombre){
  })
 }
 function Historial {
- Cabecera 'Historial'
+ Cabecera (Texto 'Historial' 'History')
  $file=Join-Path $env:LOCALAPPDATA 'PulsoRed\historial.csv'
  $pasado=@()
  if(Test-Path -LiteralPath $file){$pasado=@(Import-Csv -LiteralPath $file -Encoding UTF8)}
  $todo=@($pasado+$sesion|Sort-Object Fecha -Unique)
- if(!$todo.Count){Aviso 'Primero medí el ping con la opción 1 de este menú.';return}
- Titulo 'Cloudflare  ·  tiempos en ms  ·  fallos ICMP en %'
- $todo|Select-Object -Last 16|Format-Table -AutoSize|Out-Host
+ if(!$todo.Count){Aviso (Texto 'Primero medí el ping con la opción 1 de este menú.' 'Measure ping first using option 1 in this menu.');return}
+ Titulo (Texto 'Cloudflare  ·  tiempos en ms  ·  fallos ICMP en %' 'Cloudflare  ·  time in ms  ·  missed ICMP replies in %')
+ $ultimos=$todo|Select-Object -Last 16
+ if($en){$ultimos=$ultimos|Select-Object @{n='Date';e={$_.Fecha}},@{n='Network';e={$_.Red}},@{n='Samples';e={$_.Muestras}},@{n='Median';e={$_.Mediana}},P95,@{n='Jitter';e={$_.Variacion}},@{n='Miss %';e={$_.FallosPct}}}
+ $ultimos|Format-Table -AutoSize|Mostrar-Tabla
  if($todo.Count -gt 1){
   $a=$todo[-2];$b=$todo[-1]
   if($a.Red -eq $b.Red -and $a.P95 -ne '—' -and $b.P95 -ne '—'){
-   Titulo ('Cambio de P95 frente a la anterior: {0:+0;-0;0} ms' -f ([int]$b.P95-[int]$a.P95))
+   Titulo ((Texto 'Cambio de P95 frente a la anterior: {0:+0;-0;0} ms' 'P95 change since last test: {0:+0;-0;0} ms') -f ([int]$b.P95-[int]$a.P95))
   }
  }
- if($sesion.Count -and (Preguntar '¿Guardar los resúmenes de esta sesión localmente? [s/N]') -eq 's'){
+ if($sesion.Count -and (Preguntar (Texto '¿Guardar los resúmenes de esta sesión localmente? [s/N]' 'Save summaries from this session locally? [y/N]')) -eq $si){
   $null=New-Item -ItemType Directory -Force -Path (Split-Path $file)
   $todo|Export-Csv -LiteralPath $file -Encoding UTF8 -NoTypeInformation
   Titulo $file
@@ -406,9 +473,9 @@ function Canal-Sugerido($canales){
  $puntos|Where-Object Peso -eq $min|ForEach-Object Canal
 }
 function Analizar-Wifi {
- Cabecera 'Wi-Fi  /  canales'
+ Cabecera (Texto 'Wi-Fi  /  canales' 'Wi-Fi  /  channels')
  $placas=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object NetworkInterfaceType -eq 'Wireless80211')
- if(!$placas.Count){Aviso 'Windows no detecta una placa Wi-Fi.';return}
+ if(!$placas.Count){Aviso (Texto 'Windows no detecta una placa Wi-Fi.' 'Windows could not find a Wi-Fi adapter.');return}
  foreach($nic in $placas){
   Titulo "$($nic.Name)  ·  $($nic.OperationalStatus)"
   $canales=@()
@@ -418,18 +485,18 @@ function Analizar-Wifi {
    if($fila -match '^\s*(?:Band|Banda)\s*:\s*(.+)'){$banda=$Matches[1]}
    if($fila -match '^\s*(?:Canal|Channel)\s*:\s*(\d+)' -and $banda -notmatch '^\s*6'){$canales+=[int]$Matches[1]}
   }
-  if(!$canales.Count){Aviso 'No hay canales visibles o Windows restringe la lectura.';continue}
+  if(!$canales.Count){Aviso (Texto 'No hay canales visibles o Windows restringe la lectura.' 'No channels visible or Windows restricted access.');continue}
   foreach($grupo in ($canales|Group-Object|Sort-Object {[int]$_.Name})){
-   Tramo ('  Canal {0,3}   ' -f $grupo.Name) Gray
-   Tramo ('■'*[math]::Min(25,$grupo.Count)) Cyan;Write-Host "  $($grupo.Count)"
+   Tramo ((Texto '  Canal {0,3}   ' '  Channel {0,3}   ') -f $grupo.Name) Gray
+   Tramo ('■'*[math]::Min(25,$grupo.Count)) Cyan;Escribir "  $($grupo.Count)"
   }
   $opciones=@(Canal-Sugerido $canales)
-  if($opciones.Count){Titulo "2,4 GHz / 20 MHz · canales para probar: $($opciones -join ', ')"}
-  Write-Host '  Estima solapamiento por cantidad de radios visibles. No mide ocupación real.'
+  if($opciones.Count){Titulo (Texto "2,4 GHz / 20 MHz · canales para probar: $($opciones -join ', ')" "2.4 GHz / 20 MHz · channels to try: $($opciones -join ', ')")}
+  Escribir (Texto '  Estima solapamiento por cantidad de radios visibles. No mide ocupación real.' '  Estimates overlap from visible radios. Does not measure actual usage.')
  }
 }
 function Medir-Mtu {
- Cabecera 'MTU IPv4  /  sin fragmentación'
+ Cabecera (Texto 'MTU IPv4  /  sin fragmentación' 'IPv4 MTU  /  no fragmentation')
  $net=Ruta
  $tope=[math]::Min(1500,$net.nic.GetIPProperties().GetIPv4Properties().Mtu)
  $p=[Net.NetworkInformation.Ping]::new()
@@ -444,11 +511,11 @@ function Medir-Mtu {
     elseif($r.Status -eq 'PacketTooBig'){$alto=$n-1}
     else{$incierto=$true;break}
    }
-   if($incierto -or !$mejor){Aviso "$ip  ·  resultado inconcluso, ICMP sin confirmar."}
-   else{Titulo "$ip  ·  $mejor bytes verificados sin fragmentar (tope probado $tope)."}
+   if($incierto -or !$mejor){Aviso (Texto "$ip  ·  resultado inconcluso, ICMP sin confirmar." "$ip  ·  inconclusive result, ICMP unconfirmed.")}
+   else{Titulo (Texto "$ip  ·  $mejor bytes verificados sin fragmentar (tope probado $tope)." "$ip  ·  $mejor bytes verified without fragmentation (tested up to $tope).")}
   }
  }finally{$p.Dispose()}
- Write-Host '  El resultado depende de la ruta. No se modifica la MTU.'
+ Escribir (Texto '  El resultado depende de la ruta. No se modifica la MTU.' '  Results depend on the route. MTU stays unchanged.')
 }
 function Siguiente-Porcentaje($actual,$malas,$buenas){
  if($malas -ge 2){return [math]::Max(50,[int]$actual-10)}
@@ -467,7 +534,7 @@ function Nuevo-Temporal($paths,$tipo,$down,$up){
  try{
   foreach($r in $reglas){$r.IsEnabled=$true;$null=$svc.AddRule($grupo.Id,$r)}
   Start-Sleep -Milliseconds 400
-  if(@($svc.Rules|Where-Object {$_.FilterId -eq $grupo.Id -and $_.IsActive}).Count -ne $reglas.Count){throw 'No se activaron todas las reglas.'}
+  if(@($svc.Rules|Where-Object {$_.FilterId -eq $grupo.Id -and $_.IsActive}).Count -ne $reglas.Count){throw (Texto 'No se activaron todas las reglas.' 'Some rules did not activate.')}
   return $grupo
  }catch{$svc.RemoveFilterDeep($grupo);throw}
 }
@@ -475,7 +542,7 @@ function Seleccion-Apps($apps,$texto){
  $sel=Campo $texto
  if(!$sel){return}
  foreach($i in ($sel -split '\s*,\s*'|Select-Object -Unique)){
-  if($i -notmatch '^[1-9]\d{0,3}$' -or [int]$i -gt $apps.Count){throw 'Selección inválida.'}
+  if($i -notmatch '^[1-9]\d{0,3}$' -or [int]$i -gt $apps.Count){throw (Texto 'Selección inválida.' 'Invalid selection.')}
   $apps[([int]$i-1)].Ruta
  }
 }
@@ -491,22 +558,25 @@ function Paso-Adaptativo($estado,$ms,$umbral,$carga){
 }
 function Perfil{
  Permiso
- if(!$svc.IsPriorityEnabled){throw 'Las prioridades de NetLimiter están apagadas.'}
+ if(!$svc.IsPriorityEnabled){throw (Texto 'Las prioridades de NetLimiter están apagadas.' 'NetLimiter priorities are disabled.')}
  $perfilesApp=@(
   @{Nombre='Gaming';Patron='valorant-win64-shipping|cs2|fortniteclient-win64-shipping|rocketleague|overwatch|r5apex|league of legends|dota2'}
   @{Nombre='Streaming';Patron='obs64|streamlabs|vlc'}
-  @{Nombre='Trabajo';Patron='ms-teams|teams|zoom|slack|discord'}
-  @{Nombre='Descargas';Patron='steam|steamwebhelper|epicgameslauncher|onedrive|qbittorrent'}
-  @{Nombre='Equilibrado';Patron=''}
-  @{Nombre='Competitivo adaptativo';Patron='valorant-win64-shipping|cs2|fortniteclient-win64-shipping|rocketleague|overwatch|r5apex|league of legends|dota2'}
+  @{Nombre=(Texto 'Trabajo' 'Work');Patron='ms-teams|teams|zoom|slack|discord'}
+  @{Nombre=(Texto 'Descargas' 'Downloads');Patron='steam|steamwebhelper|epicgameslauncher|onedrive|qbittorrent'}
+  @{Nombre=(Texto 'Equilibrado' 'Balanced');Patron=''}
+  @{Nombre=(Texto 'Competitivo adaptativo' 'Adaptive gaming');Patron='valorant-win64-shipping|cs2|fortniteclient-win64-shipping|rocketleague|overwatch|r5apex|league of legends|dota2'}
  )
- Cabecera 'Perfiles temporales'
+ $panel=46
+ Espacio-Superior 14
+ Cabecera (Texto 'Perfiles temporales' 'Temporary profiles')
  for($j=0;$j -lt $perfilesApp.Count;$j++){Atajo ($j+1) $perfilesApp[$j].Nombre}
  $op=Elegir-Opcion ([string[]](1..$perfilesApp.Count))
  if($op -eq '0'){throw [OperationCanceledException]::new()}
+ $panel=84
  $modo=$perfilesApp[([int]$op-1)]
  $apps=@(Aplicaciones)
- if(!$apps.Count){throw 'No hay aplicaciones disponibles.'}
+ if(!$apps.Count){throw (Texto 'No hay aplicaciones disponibles.' 'No applications available.')}
  Tabla $apps
  $patron=$modo.Patron
  $sugeridas=@()
@@ -516,34 +586,34 @@ function Perfil{
  }
  $principal=@()
  if($sugeridas.Count){
-  Titulo "Detectadas: $(($sugeridas|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ', ')"
-  if((Preguntar '¿Usar estas aplicaciones? [s/N]') -eq 's'){$principal=$sugeridas}
+  Titulo (Texto "Detectadas: $(($sugeridas|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ', ')" "Detected: $(($sugeridas|ForEach-Object {[IO.Path]::GetFileName($_)}) -join ', ')")
+  if((Preguntar (Texto '¿Usar estas aplicaciones? [s/N]' 'Use these apps? [y/N]')) -eq $si){$principal=$sugeridas}
  }
- if(!$principal.Count){$principal=@(Seleccion-Apps $apps 'Apps principales por número, separadas por coma')}
+ if(!$principal.Count){$principal=@(Seleccion-Apps $apps (Texto 'Apps principales por número, separadas por coma' 'Main app numbers, separated by commas'))}
  if(!$principal.Count){return}
  $adaptar=$op -eq '6'
  $prioridad=if($op -eq '5'){'Normal'}elseif($adaptar){'Critical'}else{'High'}
  $fondo=@();$down=0;$up=0
  if($adaptar){
-  if(!$svc.IsLimiterEnabled){throw 'Los límites de NetLimiter están apagados.'}
-  $fondo=@(Seleccion-Apps $apps 'Apps de fondo a limitar por número')
+  if(!$svc.IsLimiterEnabled){throw (Texto 'Los límites de NetLimiter están apagados.' 'NetLimiter limits are disabled.')}
+  $fondo=@(Seleccion-Apps $apps (Texto 'Apps de fondo a limitar por número' 'Background app numbers to limit'))
   if(!$fondo.Count){return}
-  if($fondo|Where-Object {$_ -in $principal}){throw 'Una app no puede estar en ambos grupos.'}
-  $down=Limite 'Tope inicial de bajada compartido'
-  $up=Limite 'Tope inicial de subida compartido'
+  if($fondo|Where-Object {$_ -in $principal}){throw (Texto 'Una app no puede estar en ambos grupos.' 'An app cannot be in both groups.')}
+  $down=Limite (Texto 'Tope inicial de bajada compartido' 'Initial shared download limit')
+  $up=Limite (Texto 'Tope inicial de subida compartido' 'Initial shared upload limit')
   if(!$down -and !$up){return}
  }
- $mins=Campo 'Duración de 1 a 180 minutos (Enter para 30)'
+ $mins=Campo (Texto 'Duración de 1 a 180 minutos (Enter para 30)' 'Duration in minutes, 1 to 180 (Enter for 30)')
  if(!$mins){$mins=30}
- if($mins -notmatch '^\d{1,3}$' -or [int]$mins -notin (1..180)){throw 'Duración inválida.'}
- Titulo "$($modo.Nombre) · $mins min · prioridad $prioridad"
- $principal|ForEach-Object {Write-Host "  + $_"}
+ if($mins -notmatch '^\d{1,3}$' -or [int]$mins -notin (1..180)){throw (Texto 'Duración inválida.' 'Invalid duration.')}
+ Titulo (Texto "$($modo.Nombre) · $mins min · prioridad $prioridad" "$($modo.Nombre) · $mins min · priority $prioridad")
+ $principal|ForEach-Object {Escribir "  + $_"}
  if($adaptar){
-  $fondo|ForEach-Object {Write-Host "  - $_"}
-  Aviso "Fondo en prioridad baja. Topes de 50 a 100 % de $down / $up Mbps (0 omite)."
+  $fondo|ForEach-Object {Escribir "  - $_"}
+  Aviso (Texto "Fondo en prioridad baja. Topes de 50 a 100 % de $down / $up Mbps (0 omite)." "Low background priority. Caps range from 50 to 100% of $down / $up Mbps (0 skips).")
  }
- Aviso 'Las reglas anteriores siguen vigentes. Si cerrás la ventana, revisá Inicio → 3 → 6.'
- if((Preguntar '¿Activar este perfil temporal? [s/N]') -ne 's'){return}
+ Aviso (Texto 'Las reglas anteriores siguen vigentes. Si cerrás la ventana, revisá Inicio → 3 → 6.' 'Existing rules still apply. If you close the window, check Home → 3 → 6.')
+ if((Preguntar (Texto '¿Activar este perfil temporal? [s/N]' 'Activate this temporary profile? [y/N]')) -ne $si){return}
  $detenido=$false
  $grupos=@();$pct=100;$estado=@{Pct=100;Malas=0;Buenas=0}
  $ping=[Net.NetworkInformation.Ping]::new()
@@ -553,12 +623,12 @@ function Perfil{
    $bg=Nuevo-Temporal $fondo Low $down $up
    $grupos+=$bg
    $base=@(foreach($i in 1..6){$r=$ping.Send('1.1.1.1',800);if($r.Status -eq 'Success'){$r.RoundtripTime}})
-   if($base.Count -lt 4){throw 'No hay referencia ICMP fiable para adaptar límites.'}
+   if($base.Count -lt 4){throw (Texto 'No hay referencia ICMP fiable para adaptar límites.' 'No reliable ICMP baseline for adaptive limits.')}
    $umbral=($base|Sort-Object)[1]+30
-   Titulo "Umbral de ajuste: $umbral ms sobre 1.1.1.1"
+   Titulo (Texto "Umbral de ajuste: $umbral ms sobre 1.1.1.1" "Adjustment threshold: $umbral ms to 1.1.1.1")
   }
   $fin=(Get-Date).AddMinutes([int]$mins)
-  Titulo "Activo hasta $($fin.ToString('HH:mm:ss')) · 0 para terminar"
+  Titulo (Texto "Activo hasta $($fin.ToString('HH:mm:ss')) · 0 para terminar" "Active until $($fin.ToString('HH:mm:ss')) · 0 to stop")
   while((Get-Date) -lt $fin){
    if(Tecla-Volver){$detenido=$true;break}
    if($adaptar){
@@ -568,7 +638,7 @@ function Perfil{
     $tx=($uso|Measure-Object Sube -Sum).Sum
     $carga=($up -and $tx -ge $up*$pct/200) -or ($down -and $rx -ge $down*$pct/200)
     $ms=if($r.Status -eq 'Success'){$r.RoundtripTime}else{-1}
-    if($ms -lt 0){Aviso 'Sonda sin respuesta. Topes sin cambios.'}
+    if($ms -lt 0){Aviso (Texto 'Sonda sin respuesta. Topes sin cambios.' 'No probe reply. Limits unchanged.')}
     $next=Paso-Adaptativo $estado $ms $umbral $carga
     if($next -ne $pct){
      foreach($regla in @($svc.Rules|Where-Object {$_.FilterId -eq $bg.Id -and $_.GetType().Name -eq 'LimitRule'})){
@@ -577,7 +647,7 @@ function Perfil{
       $null=$svc.UpdateRule($regla)
      }
      $pct=$next
-     Titulo "Topes al $pct % · latencia $($r.RoundtripTime) ms"
+     Titulo (Texto "Topes al $pct % · latencia $($r.RoundtripTime) ms" "Caps at $pct% · latency $($r.RoundtripTime) ms")
     }
    }
    for($k=0;$k -lt 10 -and ![Console]::KeyAvailable;$k++){Start-Sleep -Milliseconds 250}
@@ -585,74 +655,78 @@ function Perfil{
  }finally{
   $ping.Dispose()
   foreach($f in $grupos){
-   try{$svc.RemoveFilterDeep($f);Titulo "Retirado $($f.Name)"}catch{$detenido=$false;Aviso "Revisá $($f.Name) en Inicio → 3 → 6."}
+   try{$svc.RemoveFilterDeep($f);Titulo (Texto "Retirado $($f.Name)" "Removed $($f.Name)")}catch{$detenido=$false;Aviso (Texto "Revisá $($f.Name) en Inicio → 3 → 6." "Check $($f.Name) in Home → 3 → 6.")}
   }
  }
  if($detenido){throw [OperationCanceledException]::new()}
 }
 function Restaurar-Red {
- Cabecera 'Recuperación'
- if(!$admin){throw 'Abrí como administrador para restaurar.'}
+ Cabecera (Texto 'Recuperación' 'Recovery')
+ if(!$admin){throw (Texto 'Abrí como administrador para restaurar.' 'Run as administrator to restore settings.')}
  $win=@(Get-NetQosPolicy|Where-Object Name -match '^PulsoRed-[a-f0-9]{32}$')
  $nl=@()
  if($svc){$nl=@($svc.Filters|Where-Object Name -match '^PulsoRed-(Temporal-[a-f0-9]{32}|.+-\d{6})$')}
- else{Aviso 'No se revisarán reglas de NetLimiter. El servicio no está disponible.'}
- Titulo "Windows: $($win.Count) reglas  ·  NetLimiter: $($nl.Count) grupos"
- foreach($q in $win){Write-Host "  $($q.AppPathName)  $($q.Name)"}
- foreach($f in $nl){Write-Host "  $($f.Name)"}
- if(($win.Count+$nl.Count) -and (Preguntar '¿Retirar las reglas y grupos listados de PulsoRed? Escribí RETIRAR') -eq 'RETIRAR'){
+ else{Aviso (Texto 'No se revisarán reglas de NetLimiter. El servicio no está disponible.' 'NetLimiter rules will be skipped. Service unavailable.')}
+ Titulo (Texto "Windows: $($win.Count) reglas  ·  NetLimiter: $($nl.Count) grupos" "Windows: $($win.Count) rules  ·  NetLimiter: $($nl.Count) groups")
+ foreach($q in $win){Escribir "  $($q.AppPathName)  $($q.Name)"}
+ foreach($f in $nl){Escribir "  $($f.Name)"}
+ if(($win.Count+$nl.Count) -and (Preguntar (Texto '¿Retirar las reglas y grupos listados de PulsoRed? Escribí RETIRAR' 'Remove the listed PulsoRed rules and groups? Type REMOVE')) -eq (Texto 'RETIRAR' 'REMOVE')){
   foreach($q in $win){Remove-NetQosPolicy -Name $q.Name -Confirm:$false}
   foreach($f in $nl){$svc.RemoveFilterDeep($f)}
-  Titulo 'Reglas retiradas. Revisá el detalle en 4.'
+  Titulo (Texto 'Reglas retiradas. Revisá el detalle en 4.' 'Rules removed. Check option 4 for details.')
  }
  foreach($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
   $archivo=Join-Path $env:LOCALAPPDATA ("PulsoRed\dns-"+([guid]$nic.Id).ToString('B')+'.json')
   if(Test-Path -LiteralPath $archivo){Cambiar-Dns $nic (Estado-Dns $nic) '6'}
  }
- Write-Host '  Solo se revisan reglas de PulsoRed y respaldos DNS de placas presentes.'
+ Escribir (Texto '  Solo se revisan reglas de PulsoRed y respaldos DNS de placas presentes.' '  Only PulsoRed rules and DNS backups for present adapters are checked.')
 }
 function Elegir-Opcion($validas,[switch]$Inicio){
- if($Inicio){Atajo 0 'Salir' Yellow}else{Atajo 0 'Volver' Yellow}
+ if($Inicio){Atajo 0 (Texto 'Salir' 'Exit') Yellow}else{Atajo 0 (Texto 'Volver' 'Back') Yellow}
  while($true){
-  $id=Preguntar 'Opción' -Menu
+  $id=Preguntar (Texto 'Opción' 'Option') -Menu
   if($id -eq '0' -or $id -in $validas){return $id}
-  Aviso 'Elegí un número del menú.'
+  Aviso (Texto 'Elegí un número del menú.' 'Choose a number from the menu.')
  }
 }
 function Esperar-Volver {
  $null=Elegir-Opcion @()
 }
 function Campo($texto){
- Preguntar "$texto · 0 para volver"
+ Preguntar (Texto "$texto · 0 para volver" "$texto · 0 to go back")
 }
 function Menu($vista,$wifi=$false){
- Cabecera $vista
- Write-Host ''
+ $vistaLocal=if($en){@{Inicio='Home';'Opciones avanzadas'='Advanced options';'Prioridades y reglas'='Priorities and rules'}[$vista]}else{$vista}
+ $panel=if($vista -eq 'Inicio'){36}elseif($vista -eq 'Opciones avanzadas'){48}else{58}
+ $filas=if($vista -eq 'Inicio'){13}else{16}
+ Espacio-Superior $filas
+ Cabecera $vistaLocal
+ Escribir ''
  # La misma lista define los números visibles y las acciones permitidas.
  $items=switch($vista){
   'Inicio'{
-   'Probar mi conexión'
-   'Ver consumo por programa'
-   'Prioridades y reglas'
-   'Opciones avanzadas'
+   (Texto 'Probar mi conexión' 'Test my connection')
+   (Texto 'Ver consumo por programa' 'View usage by app')
+   (Texto 'Prioridades y reglas' 'Priorities and rules')
+   (Texto 'Opciones avanzadas' 'Advanced options')
   }
   'Prioridades y reglas'{
-   'Priorizar una app o limitar su subida (Windows)'
-   'Activar un perfil temporal (NetLimiter)'
-   'Crear un grupo con límites o prioridad (NetLimiter)'
-   'Ver reglas'
-   'Quitar una regla de Windows'
-   'Quitar un grupo de NetLimiter'
-   'Quitar reglas de PulsoRed y restaurar DNS'
+   (Texto 'Priorizar una app o limitar su subida (Windows)' 'Prioritize an app or cap its upload (Windows)')
+   (Texto 'Activar un perfil temporal (NetLimiter)' 'Start a temporary profile (NetLimiter)')
+   (Texto 'Crear un grupo con límites o prioridad (NetLimiter)' 'Set group limits or priority (NetLimiter)')
+   (Texto 'Ver reglas' 'View rules')
+   (Texto 'Quitar una regla de Windows' 'Remove a Windows rule')
+   (Texto 'Quitar un grupo de NetLimiter' 'Remove a NetLimiter group')
+   (Texto 'Quitar reglas de PulsoRed y restaurar DNS' 'Remove PulsoRed rules and restore DNS')
   }
   'Opciones avanzadas'{
-   'Medir ping y detectar cortes'
-   'Probar el ping con descargas y subidas'
-   'Revisar el router y la ruta a Internet'
-   'Probar el tamaño de los paquetes (MTU)'
-   'Comparar pruebas anteriores'
-   'Comparar o cambiar DNS'
-   if($wifi){'Buscar un canal Wi-Fi menos ocupado'}
+   (Texto 'Medir ping y detectar cortes' 'Measure ping and detect interruptions')
+   (Texto 'Probar el ping con descargas y subidas' 'Test ping during downloads and uploads')
+   (Texto 'Revisar el router y la ruta a Internet' 'Check the router and internet route')
+   (Texto 'Probar el tamaño de los paquetes (MTU)' 'Test packet size (MTU)')
+   (Texto 'Comparar pruebas anteriores' 'Compare previous tests')
+   (Texto 'Comparar o cambiar DNS' 'Compare or change DNS')
+   if($wifi){(Texto 'Buscar un canal Wi-Fi menos ocupado' 'Find a less crowded Wi-Fi channel')}
   }
  }
  for($i=0;$i -lt $items.Count;$i++){
@@ -660,7 +734,7 @@ function Menu($vista,$wifi=$false){
    elseif($vista -eq 'Prioridades y reglas' -and $i -ge 4){'Yellow'}else{'Cyan'}
   Atajo ($i+1) $items[$i] $color
  }
- Write-Host ''
+ Escribir ''
  Elegir-Opcion ([string[]](1..$items.Count)) -Inicio:($vista -eq 'Inicio')
 }
 function Resumen-Rapido($m){
@@ -676,22 +750,23 @@ function Resumen-Rapido($m){
   }
  }
  $ref=$datos|Sort-Object @{Expression='Respuestas';Descending=$true},Ping|Select-Object -First 1
- if(!$ref){Aviso 'Sin respuesta de Internet. Probá abrir una página.'}
- elseif($sinRed){Aviso "Internet sin respuesta en $sinRed de $total intentos. Repetí la prueba."}
- elseif($ref.Maximo -gt ($ref.Ping+30)){Aviso 'Hubo un salto de ping. Podrías notar tirones.'}
- elseif($ref.Ping -gt 50){Aviso 'Ping elevado en la ruta medida. Podrías notar retrasos.'}
- elseif($parcial){Titulo 'Internet respondió en cada intento, con fallos parciales.'}
- elseif($local){Titulo 'Internet respondió en cada intento.'}
- else{Write-Host '  Conexión estable durante la prueba.' -ForegroundColor Green}
- if($ref){Write-Host "  Ruta de referencia  ·  Ping habitual $($ref.Ping) ms  ·  Máximo $($ref.Maximo) ms"}
- if($local){Aviso "Router lento o sin respuesta en $local de $total intentos."}
- else{Write-Host '  Conexión al router estable.' -ForegroundColor Green}
- if($parcial){Write-Host "  En $parcial de $total intentos respondió solo uno de los dos servidores." -ForegroundColor Gray}
+ if(!$ref){Aviso (Texto 'Sin respuesta de Internet. Probá abrir una página.' 'No internet replies. Try opening a web page.')}
+ elseif($sinRed){Aviso (Texto "Internet sin respuesta en $sinRed de $total intentos. Repetí la prueba." "No internet reply in $sinRed of $total attempts. Test again.")}
+ elseif($ref.Maximo -gt ($ref.Ping+30)){Aviso (Texto 'Hubo un salto de ping. Podrías notar tirones.' 'Ping spiked. You may notice stuttering.')}
+ elseif($ref.Ping -gt 50){Aviso (Texto 'Ping elevado en la ruta medida. Podrías notar retrasos.' 'High ping on the tested route. You may notice delays.')}
+ elseif($parcial){Titulo (Texto 'Internet respondió en cada intento, con fallos parciales.' 'Internet responded every time, with some missing replies.')}
+ elseif($local){Titulo (Texto 'Internet respondió en cada intento.' 'Internet responded every time.')}
+ else{Escribir (Texto '  Conexión estable durante la prueba.' '  Stable connection during the test.') -ForegroundColor Green}
+ if($ref){Escribir (Texto "  Ruta de referencia  ·  Ping habitual $($ref.Ping) ms  ·  Máximo $($ref.Maximo) ms" "  Reference route  ·  Typical ping $($ref.Ping) ms  ·  Peak $($ref.Maximo) ms")}
+ if($local){Aviso (Texto "Router lento o sin respuesta en $local de $total intentos." "Router slow or unresponsive in $local of $total attempts.")}
+ else{Escribir (Texto '  Conexión al router estable.' '  Stable connection to the router.') -ForegroundColor Green}
+ if($parcial){Escribir (Texto "  En $parcial de $total intentos respondió solo uno de los dos servidores." "  Only one of the two servers replied in $parcial of $total attempts.") -ForegroundColor Gray}
 }
 function Rapida {
+ $panel=70
  Clear-Host
  $net=Ruta -Silencio
- Titulo "Probando $($net.nic.Name) durante unos 8 segundos…"
+ Titulo (Texto "Probando $($net.nic.Name) durante unos 8 segundos…" "Testing $($net.nic.Name) for about 8 seconds…")
  $dest=@($net.gw,'1.1.1.1','8.8.8.8')
  $ping=foreach($h in $dest){New-Object Net.NetworkInformation.Ping}
  try{
@@ -705,25 +780,25 @@ function Rapida {
    Tramo '■■' Cyan
   }
  }finally{foreach($p in $ping){$p.Dispose()}}
- Write-Host ''
+ Escribir ''
  Registrar-Medicion $m $net.nic.Name
  Resumen-Rapido $m
 }
 function Ruta([switch]$Silencio){
  $ruta=Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object {$_.NextHop -ne '0.0.0.0' -and $_.State -ne 'Dead'} | Sort-Object {$_.RouteMetric+$_.InterfaceMetric} | Select-Object -First 1
- if(!$ruta){throw 'No hay puerta de enlace IPv4. Revisá la conexión.'}
+ if(!$ruta){throw (Texto 'No hay puerta de enlace IPv4. Revisá la conexión.' 'No IPv4 gateway. Check your connection.')}
  $nic=[Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object Name -eq $ruta.InterfaceAlias|Select-Object -First 1
- if(!$nic){throw 'No se encontró la placa activa.'}
+ if(!$nic){throw (Texto 'No se encontró la placa activa.' 'Active adapter not found.')}
  if(!$Silencio){
- if((Ancho) -lt 61){Titulo ("{0}  ·  {1:N0} Mbps" -f $nic.Name,($nic.Speed/1e6))}else{Titulo ("{0}   /   enlace {1:N0} Mbps   /   router {2}" -f $nic.Name,($nic.Speed/1e6),$ruta.NextHop)}
+ if((Ancho) -lt 61){Titulo ("{0}  ·  {1:N0} Mbps" -f $nic.Name,($nic.Speed/1e6))}else{Titulo ((Texto "{0}   /   enlace {1:N0} Mbps   /   router {2}" "{0}   /   link {1:N0} Mbps   /   router {2}") -f $nic.Name,($nic.Speed/1e6),$ruta.NextHop)}
  if($nic.NetworkInterfaceType -eq 'Wireless80211'){
- netsh.exe wlan show interfaces | Select-String 'Se.al\s+:|Signal\s+:|Canal\s+:|Channel\s+:'|ForEach-Object {Write-Host $_.Line}
+ netsh.exe wlan show interfaces | Select-String 'Se.al\s+:|Signal\s+:|Canal\s+:|Channel\s+:'|ForEach-Object {Escribir $_.Line}
  }
  }
  @{nic=$nic;gw=$ruta.NextHop}
 }
 function Aplicaciones {
- if(!$svc){throw 'NetLimiter no está disponible.'}
+ if(!$svc){throw (Texto 'NetLimiter no está disponible.' 'NetLimiter is unavailable.')}
  $l=$svc.CreateNodeLoader()
  try{
  $l.SelectAllNodes($true);$l.Load()
@@ -744,12 +819,12 @@ function Tabla($apps){
  $bar=if($w -ge 67){14}else{0}
  $col=[math]::Max(9,($w-28-$bar))
  $max=($apps|ForEach-Object {$_.Baja+$_.Sube}|Measure-Object -Maximum).Maximum
- Linea 'TRÁFICO  /  Mbps'
- Tramo ('   #  '+'Programa'.PadRight($col)) Gray
- Tramo ('↓ Baja'.PadLeft(10)) Cyan
- Tramo ('↑ Sube'.PadLeft(10)) Magenta
- if($bar){Tramo '   Actividad' Gray}
- Write-Host ''
+ Linea (Texto 'TRÁFICO  /  Mbps' 'TRAFFIC  /  Mbps')
+ Tramo ('   #  '+(Texto 'Programa' 'App').PadRight($col)) Gray
+ Tramo ((Texto '↓ Baja' '↓ Down').PadLeft(10)) Cyan
+ Tramo ((Texto '↑ Sube' '↑ Up').PadLeft(10)) Magenta
+ if($bar){Tramo (Texto '   Actividad' '   Activity') Gray}
+ Escribir ''
  for($i=0;$i -lt $apps.Count;$i++){
   $x=$apps[$i]; $nombre=$x.App
   if($nombre.Length -gt $col){$nombre=$nombre.Substring(0,$col-1)+'…'}
@@ -762,10 +837,10 @@ function Tabla($apps){
    Tramo ('   '+('■'*$fill)) Green
    Tramo ('·'*(12-$fill)) DarkGray
   }
-  Write-Host ''
+  Escribir ''
  }
- if(!$apps.Count){Aviso 'Todavía no hay aplicaciones con tráfico visible.'}
- if($bar){Write-Host '  Barras relativas al programa con más tráfico.' -ForegroundColor Gray}
+ if(!$apps.Count){Aviso (Texto 'Todavía no hay aplicaciones con tráfico visible.' 'No apps with visible traffic yet.')}
+ if($bar){Escribir (Texto '  Barras relativas al programa con más tráfico.' '  Bars are relative to the busiest app.') -ForegroundColor Gray}
 }
 function Tecla-Volver {
  if([Console]::KeyAvailable){return [Console]::ReadKey($true).KeyChar -eq '0'}
@@ -779,16 +854,16 @@ function Monitor {
   $layout="$($apps.Count)-$(Ancho)-$limite"
   if($layout -ne $anterior){Clear-Host;$anterior=$layout}
   else{try{[Console]::SetCursorPosition(0,0)}catch{Clear-Host}}
-  Cabecera 'En vivo'
+  Cabecera (Texto 'En vivo' 'Live usage')
   Tabla $apps
-  Write-Host ''
-  Titulo '0  Volver'
+  Escribir ''
+  Titulo (Texto '0  Volver' '0  Back')
   Start-Sleep -Milliseconds 1000
  }until(Tecla-Volver)
 }
 function Medir([int]$n,[int]$alerta=50){
  Clear-Host
- Cabecera 'Diagnóstico'
+ Cabecera (Texto 'Diagnóstico' 'Diagnostics')
  $net=Ruta
  $dest=@($net.gw,'1.1.1.1','8.8.8.8')
  $ping=foreach($h in $dest){New-Object Net.NetworkInformation.Ping}
@@ -796,14 +871,14 @@ function Medir([int]$n,[int]$alerta=50){
  $timer=[Diagnostics.Stopwatch]::StartNew()
  $m=New-Object Collections.ArrayList
  $tot=@{};$siguienteAviso=0;$picos=@{}
- Write-Host ''
- Linea 'EN VIVO  /  ms y Mbps'
+ Escribir ''
+ Linea (Texto 'EN VIVO  /  ms y Mbps' 'LIVE  /  ms and Mbps')
  $compacto=(Ancho) -lt 63
- if($compacto){Tramo ('{0,4}{1,6}{2,6}{3,6}{4,9}' -f 'N°','LAN','CF','G','↓ Baja') Cyan}else{
-  Tramo (' {0,-7}{1,9}{2,13}{3,10}' -f 'Muestra','Router','Cloudflare','Google') Gray
-  Tramo ('{0,11}' -f '↓ Baja') Cyan
+ if($compacto){Tramo ('{0,4}{1,6}{2,6}{3,6}{4,9}' -f 'N°','LAN','CF','G',(Texto '↓ Baja' '↓ Down')) Cyan}else{
+  Tramo (' {0,-7}{1,9}{2,13}{3,10}' -f (Texto 'Muestra' 'Sample'),'Router','Cloudflare','Google') Gray
+  Tramo ('{0,11}' -f (Texto '↓ Baja' '↓ Down')) Cyan
  }
- Write-Host ('{0,9}' -f '↑ Sube') -ForegroundColor Magenta
+ Escribir ('{0,9}' -f (Texto '↑ Sube' '↑ Up')) -ForegroundColor Magenta
  try{
  for($i=1;$i -le $n;$i++){
  $tasks=foreach($j in 0..2){$ping[$j].SendPingAsync($dest[$j],900)}
@@ -820,7 +895,7 @@ function Medir([int]$n,[int]$alerta=50){
    $nombreApp=$uso[0].App
    $picos[$nombreApp]++
   }
- }catch{Aviso 'Consumo por app temporalmente no disponible.'}
+ }catch{Aviso (Texto 'Consumo por app temporalmente no disponible.' 'App usage temporarily unavailable.')}
  }
  Start-Sleep -Milliseconds ([int][math]::Max(1,1000-$timer.ElapsedMilliseconds))
  $b=$net.nic.GetIPv4Statistics()
@@ -837,19 +912,19 @@ function Medir([int]$n,[int]$alerta=50){
   if($compacto){Tramo $label.PadLeft(6) $color}else{Tramo $label.PadLeft(@(9,13,10)[$j]) $color}
  }
  if($compacto){Tramo ('{0,9:N2}' -f $down) Cyan}else{Tramo ('{0,11:N2}' -f $down) Cyan}
- Write-Host ('{0,9:N2}' -f $up) -ForegroundColor Magenta
+ Escribir ('{0,9:N2}' -f $up) -ForegroundColor Magenta
  if($i -ge $siguienteAviso -and ($ms -contains -1 -or $ms[1] -gt $alerta -or $ms[2] -gt $alerta)){
-  Aviso "Muestra $i · latencia superior a $alerta ms o respuesta faltante."
+  Aviso (Texto "Muestra $i · latencia superior a $alerta ms o respuesta faltante." "Sample $i · latency above $alerta ms or missing reply.")
   $siguienteAviso=$i+5
  }
  }
  }finally{foreach($p in $ping){$p.Dispose()}}
- Write-Host ''
- Linea 'RESUMEN  /  ms'
- if($compacto){Titulo 'Destino     Med   P95   Máx  Fallos'}else{Titulo 'Destino      Mediana     P95      Máx   Variación  Fallos'}
+ Escribir ''
+ Linea (Texto 'RESUMEN  /  ms' 'SUMMARY  /  ms')
+ if($compacto){Titulo (Texto 'Destino     Med   P95   Máx  Fallos' 'Target      Med   P95  Peak  Missed')}else{Titulo (Texto 'Destino      Mediana     P95      Máx   Variación  Fallos' 'Target        Median     P95     Peak      Jitter  Missed')}
  foreach($key in 'Router','Cloudflare','Google'){
  $v=@($m | ForEach-Object {$_.$key} | Where-Object {$_ -ge 0}|Sort-Object)
- if(!$v.Count){Aviso "$key sin respuestas";continue}
+ if(!$v.Count){Aviso (Texto "$key sin respuestas" "$key did not respond");continue}
  $format=if($compacto){'  {0,-10} {1,4} {2,5} {3,5}'}else{'  {0,-12} {1,8} {2,7} {3,8}'}
  Tramo ($format -f $key,$v[[math]::Floor($v.Count/2)],$v[([math]::Ceiling($v.Count*.95)-1)],$v[-1]) White
  $color=if($v.Count -lt $n){'Yellow'}else{'Green'}
@@ -862,77 +937,77 @@ function Medir([int]$n,[int]$alerta=50){
   Tramo $jitter Cyan
  }
  $format=if($compacto){'{0,5}/{1}'}else{'{0,6}/{1}'}
- Write-Host ($format -f ($n-$v.Count),$n) -ForegroundColor $color
+ Escribir ($format -f ($n-$v.Count),$n) -ForegroundColor $color
  }
- Write-Host ''
- Linea 'LECTURA DE LA RED' Magenta
- if(!$compacto){Write-Host '  Variación = cambio medio entre respuestas consecutivas.' -ForegroundColor Gray}
+ Escribir ''
+ Linea (Texto 'LECTURA DE LA RED' 'NETWORK ANALYSIS') Magenta
+ if(!$compacto){Escribir (Texto '  Variación = cambio medio entre respuestas consecutivas.' '  Jitter = average change between consecutive replies.') -ForegroundColor Gray}
  $local=@($m|Where-Object {$_.Router -lt 0 -or $_.Router -gt 10}).Count
  $ext=@($m|Where-Object {($_.Cloudflare -gt $alerta -or $_.Cloudflare -lt 0) -and ($_.Google -gt $alerta -or $_.Google -lt 0) -and $_.Router -in (0..10)})
  $busy=@($ext|Where-Object {$_.SubeMbps -ge 20 -or $_.BajaMbps -ge 300}).Count
- if($local){Aviso "$local muestras con demora local o sin respuesta. Revisá señal, cable y carga del router."}
- if($ext.Count){Aviso "$($ext.Count) picos o fallos simultáneos fuera de la red local. $busy coincidieron con tráfico alto de la PC."
- if($busy){Aviso 'Probá prioridad alta para tu aplicación principal y baja para las descargas.'}else{Aviso 'Antes de bajar los límites, revisá otros dispositivos y la conexión de tu proveedor.'}}
+ if($local){Aviso (Texto "$local muestras con demora local o sin respuesta. Revisá señal, cable y carga del router." "$local slow or missing local replies. Check signal, cable and router load.")}
+ if($ext.Count){Aviso (Texto "$($ext.Count) picos o fallos simultáneos fuera de la red local. $busy coincidieron con tráfico alto de la PC." "$($ext.Count) simultaneous spikes or failures beyond the local network. $busy coincided with high PC traffic.")
+ if($busy){Aviso (Texto 'Probá prioridad alta para tu aplicación principal y baja para las descargas.' 'Try high priority for your main app and low priority for downloads.')}else{Aviso (Texto 'Antes de bajar los límites, revisá otros dispositivos y la conexión de tu proveedor.' 'Check other devices and your ISP connection before lowering limits.')}}
  $aislados=@($m|Where-Object {$_.Cloudflare -lt 0 -or $_.Google -lt 0 -or $_.Cloudflare -gt $alerta -or $_.Google -gt $alerta}).Count
- if(!$ext.Count -and $aislados){Aviso "Hubo $aislados muestras con demora o fallo externo. Compará otra vez."}
- if(!$local -and !$aislados){Titulo 'Sin picos simultáneos. Mantené los ajustes actuales.'}
+ if(!$ext.Count -and $aislados){Aviso (Texto "Hubo $aislados muestras con demora o fallo externo. Compará otra vez." "$aislados samples had slow or missing external replies. Test again.")}
+ if(!$local -and !$aislados){Titulo (Texto 'Sin picos simultáneos. Mantené los ajustes actuales.' 'No simultaneous spikes. Keep your current settings.')}
  if($picos.Count){
   $primero=$picos.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
-  Titulo "Mayor tráfico durante $($primero.Value) alertas: $($primero.Key)"
-  Write-Host '  Una coincidencia de tiempo no demuestra que esa app causó el pico.'
+  Titulo (Texto "Mayor tráfico durante $($primero.Value) alertas: $($primero.Key)" "Most traffic during $($primero.Value) alerts: $($primero.Key)")
+  Escribir (Texto '  Una coincidencia de tiempo no demuestra que esa app causó el pico.' '  Timing alone does not prove the app caused the spike.')
  }
  Registrar-Medicion $m $net.nic.Name
  $top=$tot.GetEnumerator()|Sort-Object Value -Descending|Select-Object -First 1
- if($top.Value -gt 0){Titulo "Mayor subida acumulada: $($top.Key)"}
- if($Prueba -or (Preguntar '¿Guardar CSV en tu carpeta de usuario? [s/N]') -ne 's'){return}
+ if($top.Value -gt 0){Titulo (Texto "Mayor subida acumulada: $($top.Key)" "Highest total upload: $($top.Key)")}
+ if($Prueba -or (Preguntar (Texto '¿Guardar CSV en tu carpeta de usuario? [s/N]' 'Save a CSV in your user folder? [y/N]')) -ne $si){return}
  $out=Join-Path $HOME ('Informe-'+(Get-Date -Format yyyyMMdd-HHmmss)+'.csv')
  $m|Export-Csv $out -NoTypeInformation -UseCulture -Encoding UTF8
- Write-Host "  Guardado en $out"
+ Escribir (Texto "  Guardado en $out" "  Saved to $out")
 }
 function Reglas {
  foreach($f in $svc.Filters){
  foreach($r in $svc.Rules | Where-Object {$_.FilterId -eq $f.Id -and ($_.GetType().Name -in 'PriorityRule','LimitRule')}){
- $detalle=if($r.GetType().Name -eq 'PriorityRule'){"Prioridad $($r.Priority)"}else{"$($r.Dir) $($r.LimitSize/125000) Mbps"}
+ $detalle=if($r.GetType().Name -eq 'PriorityRule'){(Texto "Prioridad $($r.Priority)" "Priority $($r.Priority)")}else{"$($r.Dir) $($r.LimitSize/125000) Mbps"}
  [pscustomobject]@{Filtro=$f.Name;Regla=$detalle;Activa=$r.IsActive;Id=$r.Id}
  }
  }
 }
 function Permiso {
- if(!$svc){throw 'Usá las opciones 1 y 5 de Windows.'}
- if(!$admin){throw 'Ejecutá el mismo comando en Windows PowerShell como administrador.'}
- if($svc.License.IsExpired){throw 'La licencia venció. Usá las opciones 1 y 5.'}
+ if(!$svc){throw (Texto 'Usá las opciones 1 y 5 de Windows.' 'Use Windows options 1 and 5.')}
+ if(!$admin){throw (Texto 'Ejecutá el mismo comando en Windows PowerShell como administrador.' 'Run the same command in Windows PowerShell as administrator.')}
+ if($svc.License.IsExpired){throw (Texto 'La licencia venció. Usá las opciones 1 y 5.' 'License expired. Use options 1 and 5.')}
 }
 function Limite($texto){
- $v=(Campo "$texto en Mbps (Enter para omitir)").Replace(',','.')
+ $v=(Campo (Texto "$texto en Mbps (Enter para omitir)" "$texto in Mbps (Enter to skip)")).Replace(',','.')
  if(!$v){return 0}
- if($v -notmatch '^\d{1,5}(\.\d{1,3})?$' -or [double]$v -gt 10000){throw 'Ingresá de 0 a 10000 Mbps.'}
+ if($v -notmatch '^\d{1,5}(\.\d{1,3})?$' -or [double]$v -gt 10000){throw (Texto 'Ingresá de 0 a 10000 Mbps.' 'Enter a value from 0 to 10000 Mbps.')}
  return [double]$v
 }
 function Crear-Regla {
  Permiso
  $apps=@(Aplicaciones)
  Tabla $apps
- $paths=@(Seleccion-Apps $apps 'Apps por número, separadas por coma')
+ $paths=@(Seleccion-Apps $apps (Texto 'Apps por número, separadas por coma' 'App numbers, separated by commas'))
  if(!$paths.Count){return}
  $own=@($svc.Filters|Where-Object Name -like 'PulsoRed-*')
- foreach($f in $own){foreach($fun in $f.Functions){foreach($v in $fun.Values){if($v.Path -in $paths){throw "Ya pertenece a $($f.Name). Retirá ese grupo antes de cambiarlo."}}}}
- Atajo 1 'Alta';Atajo 2 'Normal';Atajo 3 'Baja';Atajo 4 'Solo límites'
+ foreach($f in $own){foreach($fun in $f.Functions){foreach($v in $fun.Values){if($v.Path -in $paths){throw (Texto "Ya pertenece a $($f.Name). Retirá ese grupo antes de cambiarlo." "Already in $($f.Name). Remove that group before changing it.")}}}}
+ Atajo 1 (Texto 'Alta' 'High');Atajo 2 'Normal';Atajo 3 (Texto 'Baja' 'Low');Atajo 4 (Texto 'Solo límites' 'Limits only')
  $op=Elegir-Opcion @('1','2','3','4')
  if($op -eq '0'){throw [OperationCanceledException]::new()}
  $prioridad=@{'1'='High';'2'='Normal';'3'='Low';'4'='None'}[$op]
- if($op -ne '4' -and !$svc.IsPriorityEnabled){throw 'Prioridades desactivadas en NetLimiter.'}
+ if($op -ne '4' -and !$svc.IsPriorityEnabled){throw (Texto 'Prioridades desactivadas en NetLimiter.' 'NetLimiter priorities are disabled.')}
  $down=0;$up=0
- if($op -eq '4' -or (Preguntar '¿Agregar topes compartidos? [s/N]') -eq 's'){
- if(!$svc.IsLimiterEnabled){throw 'Limitador apagado en NetLimiter.'}
- $down=Limite 'Bajada';$up=Limite 'Subida'
+ if($op -eq '4' -or (Preguntar (Texto '¿Agregar topes compartidos? [s/N]' 'Add shared limits? [y/N]')) -eq $si){
+ if(!$svc.IsLimiterEnabled){throw (Texto 'Limitador apagado en NetLimiter.' 'NetLimiter limits are disabled.')}
+ $down=Limite (Texto 'Bajada' 'Download');$up=Limite (Texto 'Subida' 'Upload')
  }
  if($op -eq '4' -and !$down -and !$up){return}
  $nombre='PulsoRed-'+[IO.Path]::GetFileNameWithoutExtension($paths[0])+'-'+(Get-Date -Format HHmmss)
- Titulo "$nombre   $prioridad   |   Baja $down   Sube $up Mbps   |   0 omite el tope"
- $paths|ForEach-Object {Write-Host "  $_"}
- Aviso 'Persistente en esta PC. Las reglas existentes de Windows y NetLimiter siguen vigentes.'
- Reglas | Where-Object Activa | Format-Table Filtro,Regla | Out-Host
- if((Preguntar '¿Aplicar este grupo? [s/N]') -ne 's'){return}
+ Titulo (Texto "$nombre   $prioridad   |   Baja $down   Sube $up Mbps   |   0 omite el tope" "$nombre   $prioridad   |   Down $down   Up $up Mbps   |   0 means unlimited")
+ $paths|ForEach-Object {Escribir "  $_"}
+ Aviso (Texto 'Persistente en esta PC. Las reglas existentes de Windows y NetLimiter siguen vigentes.' 'Persists on this PC. Existing Windows and NetLimiter rules still apply.')
+ Reglas | Where-Object Activa | Format-Table $camposRegla[0..1] | Mostrar-Tabla
+ if((Preguntar (Texto '¿Aplicar este grupo? [s/N]' 'Apply this group? [y/N]')) -ne $si){return}
  $f=[NetLimiter.Service.Filter]::new($nombre)
  $ff=[NetLimiter.Service.FFPathEqual]::new($paths[0])
  foreach($p in $paths|Select-Object -Skip 1){$ff.Values.Add([NetLimiter.Service.AppPathFilterValue]::new($p))}
@@ -946,67 +1021,67 @@ function Crear-Regla {
  foreach($r in $rules){$r.IsEnabled=$true;$null=$svc.AddRule($created.Id,$r)}
  Start-Sleep -Milliseconds 450
  $ok=@($svc.Rules|Where-Object {$_.FilterId -eq $created.Id -and $_.IsActive})
- if($ok.Count -ne $rules.Count){throw 'NetLimiter no confirmó todas las reglas.'}
- Titulo 'Grupo activo. Podés retirarlo desde Inicio → 3 → 6.'
+ if($ok.Count -ne $rules.Count){throw (Texto 'NetLimiter no confirmó todas las reglas.' 'NetLimiter did not confirm every rule.')}
+ Titulo (Texto 'Grupo activo. Podés retirarlo desde Inicio → 3 → 6.' 'Group active. Remove it from Home → 3 → 6.')
  }catch{$svc.RemoveFilterDeep($created);throw}
 }
 function Retirar {
  Permiso
  $list=@($svc.Filters|Where-Object Name -like 'PulsoRed-*')
- if(!$list.Count){Titulo 'Todavía no hay grupos creados por PulsoRed.';return}
- for($i=0;$i -lt $list.Count;$i++){Write-Host "  $($i+1)  $($list[$i].Name)"}
- $num=Campo 'Grupo a retirar'
+ if(!$list.Count){Titulo (Texto 'Todavía no hay grupos creados por PulsoRed.' 'No groups created by PulsoRed yet.');return}
+ for($i=0;$i -lt $list.Count;$i++){Escribir "  $($i+1)  $($list[$i].Name)"}
+ $num=Campo (Texto 'Grupo a retirar' 'Group to remove')
  if($num -notmatch '^[1-9]\d{0,3}$' -or [int]$num -gt $list.Count){return}
  $f=$list[([int]$num-1)]
- Reglas | Where-Object Filtro -eq $f.Name | Format-Table Filtro,Regla,Activa | Out-Host
- if((Preguntar "¿Eliminar $($f.Name) y sus reglas? [s/N]") -eq 's'){
+ Reglas | Where-Object Filtro -eq $f.Name | Format-Table $camposRegla | Mostrar-Tabla
+ if((Preguntar (Texto "¿Eliminar $($f.Name) y sus reglas? [s/N]" "Delete $($f.Name) and its rules? [y/N]")) -eq $si){
  $svc.RemoveFilterDeep($f)
- Titulo 'Grupo retirado.'
+ Titulo (Texto 'Grupo retirado.' 'Group removed.')
  }
 }
 function Politica-Windows([switch]$Quitar){
- if(!$admin){throw 'Abrí Windows PowerShell como administrador y ejecutá el mismo comando.'}
+ if(!$admin){throw (Texto 'Abrí Windows PowerShell como administrador y ejecutá el mismo comando.' 'Run the same command in Windows PowerShell as administrator.')}
  $actual=@(Get-NetQosPolicy)
  if($Quitar){
   $propias=@($actual|Where-Object Name -match '^PulsoRed-[a-f0-9]{32}$')
-  if(!$propias.Count){Titulo 'Sin reglas de Windows creadas por PulsoRed.';return}
-  for($i=0;$i -lt $propias.Count;$i++){Write-Host "  $($i+1)  $($propias[$i].AppPathName)"}
-  $i=Campo 'Número a retirar'
+  if(!$propias.Count){Titulo (Texto 'Sin reglas de Windows creadas por PulsoRed.' 'No Windows rules created by PulsoRed.');return}
+  for($i=0;$i -lt $propias.Count;$i++){Escribir "  $($i+1)  $($propias[$i].AppPathName)"}
+  $i=Campo (Texto 'Número a retirar' 'Number to remove')
   if($i -notmatch '^[1-9]\d{0,4}$' -or [int]$i -gt $propias.Count){return}
   $q=$propias[([int]$i-1)]
-  if((Preguntar "¿Retirar la regla de $($q.AppPathName)? [s/N]") -eq 's'){
+  if((Preguntar (Texto "¿Retirar la regla de $($q.AppPathName)? [s/N]" "Remove the rule for $($q.AppPathName)? [y/N]")) -eq $si){
    Remove-NetQosPolicy -Name $q.Name -Confirm:$false
-   if((Get-NetQosPolicy).Name -contains $q.Name){throw 'Windows aún muestra la regla.'}
-   Titulo 'Regla retirada.'
+   if((Get-NetQosPolicy).Name -contains $q.Name){throw (Texto 'Windows aún muestra la regla.' 'Windows still shows the rule.')}
+   Titulo (Texto 'Regla retirada.' 'Rule removed.')
   }
   return
  }
  $nombres=@(Get-Process|Where-Object {$_.Name -notin 'System','Idle','Registry','svchost' -and $_.Name -match '^[\p{L}\d ._()-]+$'}|Select-Object -ExpandProperty Name -Unique|Sort-Object)
- $busca=Campo 'Parte del nombre del programa (Enter muestra todos)'
+ $busca=Campo (Texto 'Parte del nombre del programa (Enter muestra todos)' 'Part of the app name (Enter to show all)')
  $lista=@($nombres|Where-Object {$_.IndexOf($busca,[StringComparison]::OrdinalIgnoreCase) -ge 0})
- if(!$lista.Count){Aviso 'No hay coincidencias.';return}
- for($i=0;$i -lt $lista.Count;$i++){Write-Host "  $($i+1)  $($lista[$i]).exe"}
- $i=Campo 'Número de programa'
+ if(!$lista.Count){Aviso (Texto 'No hay coincidencias.' 'No matches.');return}
+ for($i=0;$i -lt $lista.Count;$i++){Escribir "  $($i+1)  $($lista[$i]).exe"}
+ $i=Campo (Texto 'Número de programa' 'App number')
  if($i -notmatch '^[1-9]\d{0,4}$' -or [int]$i -gt $lista.Count){return}
  $exe=$lista[([int]$i-1)]+'.exe'
- if($actual.AppPathName -contains $exe){throw "Ya existe una política para $exe. Revisá la opción 4."}
- Aviso 'DSCP marca tráfico saliente. Depende de que la red respete esas marcas.'
- Atajo 1 'Alta (46)';Atajo 2 'Baja (8)';Atajo 3 'Solo tope de subida'
+ if($actual.AppPathName -contains $exe){throw (Texto "Ya existe una política para $exe. Revisá la opción 4." "A policy already exists for $exe. Check option 4.")}
+ Aviso (Texto 'DSCP marca tráfico saliente. Depende de que la red respete esas marcas.' 'DSCP marks outgoing traffic. Your network must honor these markings.')
+ Atajo 1 (Texto 'Alta (46)' 'High (46)');Atajo 2 (Texto 'Baja (8)' 'Low (8)');Atajo 3 (Texto 'Solo tope de subida' 'Upload cap only')
  $op=Elegir-Opcion @('1','2','3')
  if($op -eq '0'){throw [OperationCanceledException]::new()}
  $params=@{Name='PulsoRed-'+[guid]::NewGuid().ToString('N');AppPathNameMatchCondition=$exe}
  if($op -eq '3'){
-  $mb=Limite 'Subida'
+  $mb=Limite (Texto 'Subida' 'Upload')
   if(!$mb){return}
   $params.ThrottleRateActionBitsPerSecond=[uint64]($mb*1000000)
-  $accion="tope de subida de $mb Mbps"
+  $accion=(Texto "tope de subida de $mb Mbps" "upload cap of $mb Mbps")
  }else{
   $params.DSCPAction=if($op -eq '1'){46}else{8}
   $accion="DSCP $($params.DSCPAction)"
  }
- if((Preguntar "¿Aplicar $accion a todos los procesos $exe de esta PC de forma persistente? [s/N]") -ne 's'){return}
+ if((Preguntar (Texto "¿Aplicar $accion a todos los procesos $exe de esta PC de forma persistente? [s/N]" "Permanently apply $accion to every $exe process on this PC? [y/N]")) -ne $si){return}
  $null=New-NetQosPolicy @params
- Get-NetQosPolicy -Name $params.Name | Format-List Name,AppPathName,ThrottleRate,DSCPValue | Out-Host
+ Get-NetQosPolicy -Name $params.Name | Format-List Name,AppPathName,ThrottleRate,DSCPValue | Mostrar-Tabla
 }
 if(!$SinMotor -and (Test-Path 'C:\Program Files\Locktime Software\NetLimiter\NetLimiter.dll')){
  try{
@@ -1031,10 +1106,10 @@ public class PulsoResolve {
 }
 $svc.Connect()
 
- }catch{$svc=$null;Aviso "Modo diagnóstico. $($_.Exception.GetBaseException().Message)"}
+ }catch{$svc=$null;Aviso (Texto "Modo diagnóstico. $($_.Exception.GetBaseException().Message)" "Diagnostic mode. $($_.Exception.GetBaseException().Message)")}
 }
 if($Prueba){
- if($svc){$apps=@(Aplicaciones);Tabla ($apps|Select-Object -First 4);Reglas|Format-Table Filtro,Regla,Activa}
+ if($svc){$apps=@(Aplicaciones);Tabla ($apps|Select-Object -First 4);Reglas|Format-Table $camposRegla}
  Medir 3
  return
 }
@@ -1058,24 +1133,24 @@ $vista='Inicio'
    'Inicio/2'{
     if($svc){Monitor;continue panelPrincipal}
     Start-Process -FilePath "$env:windir\System32\resmon.exe" -WindowStyle Normal
-    Titulo 'En la ventana que se abrió, elegí la pestaña Red.'
+    Titulo (Texto 'En la ventana que se abrió, elegí la pestaña Red.' 'Select the Network tab in the new window.')
    }
    'Inicio/3'{$vista='Prioridades y reglas';continue panelPrincipal}
    'Inicio/4'{$vista='Opciones avanzadas';continue panelPrincipal}
-   'Prioridades y reglas/1'{Cabecera 'Prioridad de Windows';Politica-Windows}
+   'Prioridades y reglas/1'{Cabecera (Texto 'Prioridad de Windows' 'Windows priority');Politica-Windows}
    'Prioridades y reglas/2'{Perfil}
-   'Prioridades y reglas/3'{Cabecera 'Nuevo grupo';Crear-Regla}
-   'Prioridades y reglas/4'{Clear-Host;Cabecera 'Reglas';if($svc){Reglas|Format-Table Filtro,Regla,Activa|Out-Host};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n='Tope subida Mbps (0 sin límite)';e={$_.ThrottleRate/1e6}}|Format-Table|Out-Host}
-   'Prioridades y reglas/5'{Cabecera 'Retirar regla';Politica-Windows -Quitar}
-   'Prioridades y reglas/6'{Cabecera 'Retirar grupo';Retirar}
+   'Prioridades y reglas/3'{Cabecera (Texto 'Nuevo grupo' 'New group');Crear-Regla}
+   'Prioridades y reglas/4'{Clear-Host;Cabecera (Texto 'Reglas' 'Rules');if($svc){Reglas|Format-Table $camposRegla|Mostrar-Tabla};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n=(Texto 'Tope subida Mbps (0 sin límite)' 'Upload Mbps (0 unlimited)');e={$_.ThrottleRate/1e6}}|Format-Table|Mostrar-Tabla}
+   'Prioridades y reglas/5'{Cabecera (Texto 'Retirar regla' 'Remove rule');Politica-Windows -Quitar}
+   'Prioridades y reglas/6'{Cabecera (Texto 'Retirar grupo' 'Remove group');Retirar}
    'Prioridades y reglas/7'{Restaurar-Red}
    'Opciones avanzadas/1'{
-    $n=Campo 'Segundos de análisis (5 a 900, Enter para 30)'
+    $n=Campo (Texto 'Segundos de análisis (5 a 900, Enter para 30)' 'Test duration in seconds, 5 to 900 (Enter for 30)')
     if(!$n){$n=30}
-    if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw 'Duración inválida.'}
-    $lim=Campo 'Alerta de latencia en ms (1 a 999, Enter para 50)'
+    if($n -notmatch '^\d{1,3}$' -or [int]$n -lt 5 -or [int]$n -gt 900){throw (Texto 'Duración inválida.' 'Invalid duration.')}
+    $lim=Campo (Texto 'Alerta de latencia en ms (1 a 999, Enter para 50)' 'Ping alert in ms, 1 to 999 (Enter for 50)')
     if(!$lim){$lim=50}
-    if($lim -notmatch '^\d{1,3}$' -or [int]$lim -lt 1){throw 'Umbral inválido.'}
+    if($lim -notmatch '^\d{1,3}$' -or [int]$lim -lt 1){throw (Texto 'Umbral inválido.' 'Invalid threshold.')}
     Medir -n ([int]$n) -alerta ([int]$lim)
    }
    'Opciones avanzadas/2'{Prueba-Carga}
