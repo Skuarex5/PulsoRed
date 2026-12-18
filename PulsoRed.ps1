@@ -703,43 +703,71 @@ function Rapida {
  Registrar-Medicion $m $net.nic.Name
  Resumen-Rapido $m
 }
-function Avanzadas {
+function Avanzadas($grupo=''){
  Cabecera 'Opciones avanzadas'
- try{$null=Ruta}catch{Aviso $_.Exception.Message}
- $modo=if($admin){'Administrador'}else{'Consulta'}
- $motor=if($svc){'Windows + NetLimiter'}else{'Windows'}
- Tramo "  $modo" Green; Tramo "   ·   $motor" Gray
- if($svc -and !$svc.License.IsRegistered -and (Ancho) -ge 60){Tramo "   ·   Prueba: $($svc.License.DaysLeft) días" Yellow}
- Write-Host ''
- Write-Host ''
- if($sesion.Count){
-  $d=$sesion[-1]
-  Titulo "Última prueba · $($d.Mediana) ms · Variación $($d.Variacion) ms · Fallos $($d.FallosPct) %"
+ switch($grupo){
+  'A'{
+   Linea 'DIAGNÓSTICO'
+   Atajo 11 'Detectar problemas en 15 segundos' Green
+   Atajo ' 1' 'Medir el ping y detectar cortes'
+   Atajo 10 'Ver si el ping sube al descargar o subir'
+   Atajo ' 9' 'Revisar el router y la ruta a Internet'
+   Atajo 17 'Probar el tamaño máximo de paquete (MTU)'
+   Atajo 18 'Comparar pruebas anteriores'
+  }
+  'B'{
+   Linea 'WI-FI, CABLE Y DNS'
+   Atajo 15 'Buscar un canal Wi-Fi menos ocupado'
+   Atajo 16 'Revisar la conexión por cable'
+   Atajo ' W' 'Buscar el DNS más rápido para tu Wi-Fi'
+   Atajo ' 8' 'Comparar, cambiar o restaurar DNS'
+   Write-Host '  El DNS ayuda a encontrar sitios por nombre.' -ForegroundColor Gray
+  }
+  'C'{
+   Linea 'APLICACIONES'
+   Atajo ' 2' 'Ver qué apps consumen Internet'
+   Atajo ' 6' 'Priorizar una app o limitar su subida'
+   Linea 'CON NETLIMITER' Magenta
+   Atajo ' 3' 'Fijar límites o prioridad para un grupo' Magenta
+   Atajo 12 'Dar prioridad temporal a un juego' Magenta
+   Atajo 13 'Limitar apps de fondo según el ping' Magenta
+   Atajo 14 'Elegir un perfil temporal de uso' Magenta
+  }
+  'D'{
+   Linea 'REGLAS Y AJUSTES' Yellow
+   Atajo ' 5' 'Ver las reglas de red'
+   Atajo ' 4' 'Quitar un grupo de NetLimiter' Yellow
+   Atajo ' 7' 'Quitar una regla de Windows' Yellow
+   Atajo 19 'Quitar reglas de PulsoRed y restaurar DNS' Yellow
+  }
+  default{
+   Linea '¿QUÉ QUERÉS HACER?'
+   Atajo A 'Investigar cortes o lag'
+   Atajo B 'Revisar Wi-Fi, cable o DNS'
+   Atajo C 'Priorizar apps o limitar su consumo' Magenta
+   Atajo D 'Ver reglas o deshacer cambios' Yellow
+   Write-Host ''
+   Atajo 11 'Diagnóstico rápido (15 segundos)' Green
+   Write-Host '  También podés ingresar un número o W.' -ForegroundColor Gray
+  }
  }
- $items=@(
-  @(' 1','Latencia y alertas','Cyan'),@('11','Análisis guiado','Green'),
-  @(' 2','Consumo por aplicación','Cyan'),@('12','Gaming temporal','Green'),
-  @(' 3','Crear grupo NetLimiter','Magenta'),@('13','Competitivo adaptativo','Green'),
-  @(' 4','Retirar grupo','Magenta'),@('14','Perfiles de uso','Green'),
-  @(' 5','Consultar reglas','Magenta'),@('15','Canales Wi-Fi','Cyan'),
-  @(' 6','Prioridad de Windows','Magenta'),@('16','Revisar Ethernet','Cyan'),
-  @(' 7','Retirar regla Windows','Magenta'),@('17','Probar MTU','Cyan'),
-  @(' 8','Servidores DNS','Cyan'),@('18','Historial','Cyan'),
-  @(' 9','Salud y trazado de ruta','Cyan'),@('19','Restaurar ajustes','Yellow'),
-  @('10','Latencia bajo carga','Cyan'),@(' W','DNS para Wi-Fi','Green')
- )
- Linea 'RED  /  HERRAMIENTAS'
- for($i=0;$i -lt $items.Count;$i++){
-  $item=$items[$i]
-  if((Ancho) -lt 70){Atajo $item[0] $item[1] $item[2];continue}
-  Tramo '  '
-  Write-Host " $($item[0]) " -ForegroundColor Black -BackgroundColor $item[2] -NoNewline
-  Tramo ('  '+$item[1].PadRight(26)) White
-  if($i%2){Write-Host ''}
- }
  Write-Host ''
- if(!$admin){Write-Host '  Para editar, abrí PowerShell como administrador.' -ForegroundColor Gray}
  Tramo '  0  Volver' Yellow; Write-Host ''
+}
+function Elegir-Avanzada {
+ $grupo=''
+ while($true){
+  Avanzadas $grupo
+  do{
+   $clave=Preguntar 'Opción'
+   $valida=$clave -match '^(W|[A-D]|[0-9]|1[0-9])$'
+   if(!$valida){Aviso 'Elegí una opción del menú.'}
+  }until($valida)
+  if($clave -match '^[A-D]$'){$grupo=$clave}
+  elseif($clave -eq '0' -and $grupo){$grupo=''}
+  else{return $clave}
+  Clear-Host
+ }
 }
 function Ruta([switch]$Silencio){
  $ruta=Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object {$_.NextHop -ne '0.0.0.0' -and $_.State -ne 'Dead'} | Sort-Object {$_.RouteMetric+$_.InterfaceMetric} | Select-Object -First 1
@@ -1092,8 +1120,7 @@ $avanzado=$false
    default{Aviso 'Elegí un número del 0 al 4.'}
   }
  }else{
- Avanzadas
- $opcion=Preguntar 'Opción'
+ $opcion=Elegir-Avanzada
  switch($opcion){
  '11'{Clear-Host;Estudio}
  '12'{Clear-Host;Perfil '1'}
