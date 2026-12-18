@@ -26,7 +26,7 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/7abf9f5741f92e8c28c477950297b453de90370b/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/f424a2e3cd6749b0b3851bae806daf8af01cac10/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
@@ -38,7 +38,7 @@ Agregá `-SinMotor` al final de la línea de ejecución para usar solo las funci
 <details>
 <summary>Guía de opciones avanzadas</summary>
 
-Elegí **4** en el inicio. Los números de esta sección corresponden al menú avanzado.
+Entrá con **4** y elegí una categoría de **A** a **D**. También podés escribir directamente el número de la herramienta o **W**. Usá **0** para volver.
 
 ![Herramientas avanzadas](docs/avanzadas.png)
 
