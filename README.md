@@ -1,6 +1,19 @@
 # PulsoRed
 
-**Hacé doble clic en `PulsoRed.cmd` y elegí 1.** En unos 8 segundos vas a ver cómo está tu conexión. La prueba no cambia nada.
+**Abrí `PulsoRed.cmd` y elegí 1 para español o 2 para inglés.** En Inicio, elegí **1** para probar la conexión en unos 8 segundos. La prueba no cambia nada.
+
+![Selector de idioma al iniciar PulsoRed](docs/idioma.png)
+
+<details>
+<summary>English · Quick start</summary>
+
+Open `PulsoRed.cmd` and choose **2** for English. Enter a number and press Enter. Use **0** to go back or exit from Home. In live views, press **0** without Enter. Confirm changes with **Y** or decline with **N**.
+
+![PulsoRed home screen](docs/home.png)
+
+The language applies to this session. Windows tools and system messages may use your system language.
+
+</details>
 
 El ping habitual y el máximo corresponden al servidor con más respuestas. En caso de empate se usa el de menor mediana. Una respuesta perdida no confirma un corte.
 
@@ -28,7 +41,7 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/9b9b326fdc2c2c03f7c2a8dc5ac3961befc3ef93/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/d3c03fec7bfbc84c23fc69d21ede7ec8c5d5cc2d/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
