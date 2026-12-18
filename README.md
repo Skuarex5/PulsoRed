@@ -1,177 +1,174 @@
 # PulsoRed
 
-**Abrí `PulsoRed.cmd` y elegí 1 para español o 2 para inglés.** En Inicio, elegí **1** para probar la conexión en unos 8 segundos. La prueba no cambia nada.
+PulsoRed is a Windows terminal app for checking connection quality, finding bandwidth-heavy apps, and comparing DNS providers on Ethernet or Wi-Fi. The interface is available in English and Spanish.
 
-![Selector de idioma al iniciar PulsoRed](docs/idioma.png)
+## Quick start
 
-<details>
-<summary>English · Quick start</summary>
+1. Keep `PulsoRed.cmd` and `PulsoRed.ps1` in the same folder. Double-click **PulsoRed.cmd**.
+2. Choose **2** for English or **1** for Spanish. The choice lasts for this session.
+3. Choose **1** on the Home screen for an eight-second connection check. It leaves your settings unchanged.
 
-Open `PulsoRed.cmd` and choose **2** for English. Enter a number and press Enter. Use **0** to go back or exit from Home. In live views, press **0** without Enter. Confirm changes with **Y** or decline with **N**.
+![PulsoRed Home screen with five options](docs/home.png)
 
-![PulsoRed home screen](docs/home.png)
+| Home | What you can do |
+| --- | --- |
+| **1** | Check router response, typical ping, and peak ping. |
+| **2** | See which apps use your connection. |
+| **3** | Set priorities and limits, view rules, or undo changes. |
+| **4** | Investigate lag, test under load, view history, and manage DNS. |
+| **5** | Compare DNS and check Windows TCP settings. Review the plan before applying it. |
 
-Choose **5** to compare DNS and check Windows TCP receive auto-tuning. Review the plan before confirming. Changes require administrator privileges. Recovery is under **3 → 7**.
+**Controls** — Type a number and press **Enter**. Use **0** to go back or exit from Home. In the live monitor or an active profile, press **0** without Enter. In English, confirm with **Y** or decline with **N**.
 
-The language applies to this session. Windows tools and system messages may use your system language.
-
-</details>
-
-El ping habitual y el máximo corresponden al servidor con más respuestas. En caso de empate se usa el de menor mediana. Una respuesta perdida no confirma un corte.
-
-![Las cinco opciones de Inicio](docs/inicio.png)
-
-- **Número + Enter** para elegir. **0** vuelve un nivel y sale desde Inicio.
-- **2** muestra el consumo. **3** abre prioridades y reglas. **4** abre diagnóstico y DNS.
-- **5** compara DNS y revisa el ajuste automático de recepción TCP. Si hay una mejora disponible, confirmás el plan una sola vez.
-- En el monitor en vivo y durante un perfil, pulsá **0** sin Enter. Las confirmaciones usan **s/N**. Para cambiar ajustes, abrí `PulsoRed.cmd` como administrador.
-
-Dejá `PulsoRed.cmd` y `PulsoRed.ps1` juntos en la misma carpeta.
+**Compatibility** — Tested on Windows 10 Enterprise LTSC with Windows PowerShell 5.1 and Ethernet. The network tools use IPv4. For changes, right-click `PulsoRed.cmd` and select **Run as administrator**. NetLimiter 5 is optional. Windows utilities and system messages may follow your system language.
 
 <details>
-<summary>Qué cambia la optimización automática</summary>
+<summary>Run from PowerShell or GitHub</summary>
 
-PulsoRed consulta los mismos dominios públicos que la prueba DNS. Conserva el DNS manual. Si usás DNS automático, compara el actual con Cloudflare, Google y Control D sin filtros. Exige respuestas completas y, si el actual también respondió a todo, una ventaja mayor a 3 ms y al 10 % de su puntuación. Un cambio deja los DNS IPv4 en modo manual. Puede afectar nombres privados o una VPN. El tiempo de consulta DNS no indica el ping de una partida.
+### From the project folder
 
-Si Windows tiene desactivado el ajuste automático de recepción TCP y no lo administra una directiva, propone el modo Normal para toda la PC. Deja los demás modos intactos. Para recuperar el primer respaldo DNS o volver a desactivar el ajuste TCP, usá **3 → 7**. Cada recuperación se confirma por separado.
-
-</details>
-
-<details>
-<summary>Abrir desde PowerShell o GitHub</summary>
-
-### Desde la carpeta del proyecto
-
-Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la carpeta donde está el archivo.
+Review the [PowerShell script](PulsoRed.ps1) before running it.
 
 ```powershell
-& ([scriptblock]::Create((Get-Content -LiteralPath .\PulsoRed.ps1 -Raw)))
+& ([scriptblock]::Create((Get-Content -LiteralPath .\PulsoRed.ps1 -Raw -Encoding UTF8)))
 ```
 
-### Desde GitHub, sin instalador
+### From GitHub after publication
 
-Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
+The URL below is a template. Replace `OWNER` with the repository owner and verify that the pinned commit is available in that repository. This downloads the script into memory for the current session. Review the source before executing it.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/2af85487279d2d0f785719e5b812ee698578d902/PulsoRed.ps1'
-$codigo = Invoke-RestMethod -Uri $url
-& ([scriptblock]::Create($codigo))
+$url = 'https://raw.githubusercontent.com/OWNER/PulsoRed/2af85487279d2d0f785719e5b812ee698578d902/PulsoRed.ps1'
+$code = Invoke-RestMethod -Uri $url
+& ([scriptblock]::Create($code))
 ```
 
-Agregá `-SinMotor` al final de la línea de ejecución para usar solo las funciones de Windows. Para salir, elegí **0** en el panel.
+Append `-SinMotor` to the execution line to use only the Windows features.
+
+</details>
+
+## Automatic optimization
+
+Choose **5** from Home. PulsoRed measures DNS response times on the active adapter and checks TCP receive window auto-tuning. It may recommend keeping your current settings. If it finds a change, you can review and confirm the plan once.
+
+- **DNS** — PulsoRed preserves manually configured DNS. For automatic DNS, it considers your current servers, Cloudflare, Google, and unfiltered Control D. A candidate must answer every query. If your current DNS also answers every query, the improvement must exceed both 3 ms and 10% of its score.
+- **TCP** — PulsoRed proposes **Normal** only when receive auto-tuning is disabled locally and unmanaged by Group Policy. This setting affects the whole PC.
+- **Recovery** — Choose **3 → 7** to review recovery options. You can restore the first DNS backup for an adapter or undo a TCP change made by PulsoRed. Each recovery step asks for confirmation.
+
+**Before switching DNS**, consider whether you use a VPN, internal hostnames, or network filtering. Applying a provider sets manual IPv4 DNS on the adapter. That setting can follow the adapter to other networks. Faster DNS lookups do not guarantee lower game ping.
+
+## Advanced options
+
+Choose **4** from Home. Each path below starts at Home.
+
+![Advanced options on Ethernet](docs/avanzadas.png)
+
+| Path | Tool |
+| --- | --- |
+| **4 → 1** | Measure ping for 5–900 seconds, set alerts, and optionally export a CSV to your user folder. |
+| **4 → 2** | Compare idle, download, and upload latency. |
+| **4 → 3** | Check the adapter, link speed, MTU, DHCP, errors, discarded packets, and DNS. Open Network Connections or trace up to ten hops to Cloudflare. |
+| **4 → 4** | Probe IPv4 packet sizes without fragmentation toward Cloudflare and Google, up to the adapter MTU or 1,500 bytes, whichever is lower. The test leaves MTU unchanged. |
+| **4 → 5** | Compare results by date and target. P95 changes appear for matching adapter names and targets. Optionally save history to `%LOCALAPPDATA%\PulsoRed\historial.csv`. |
+| **4 → 6** | Compare, change, or restore IPv4 DNS. |
+| **4 → 7** | Estimate overlap on 2.4 GHz channels 1, 6, and 11 at 20 MHz. This appears only when Wi-Fi is the primary connection. Windows must allow access to nearby networks. Visible radio counts cannot measure actual channel utilization. |
+
+<details>
+<summary>Read the latency results</summary>
+
+The quick check uses the external target with the most replies, breaking ties by lower median ping. For intermittent lag, compare one minute at idle with one minute during your usual activity using **4 → 1**.
+
+![Example latency test with five samples and a summary by target](docs/diagnostico.png)
+
+| Reading | Meaning |
+| --- | --- |
+| Router, Cloudflare, Google | Round-trip times in milliseconds. Compact mode uses LAN, CF, and G. |
+| Yellow reading | Above 10 ms to the router or above the external alert threshold, which defaults to 50 ms. |
+| Red dash | No valid reply within 900 ms. A missed ping alone cannot establish application packet loss. |
+| Median and P95 | The median is typical latency. At least 95% of valid replies were at or below P95. |
+| Jitter | Average absolute difference between consecutive valid replies, shown in wide mode. |
+| Down and Up | Adapter traffic in Mbps. The link speed in the header describes the local connection. |
+
+If router latency rises, check the cable or Wi-Fi signal first. If the router stays stable while both external targets slow down, compare those times with traffic on this PC and other devices. With NetLimiter, PulsoRed can identify the busiest app during alerts. Timing alone cannot establish the cause.
+
+### Load test
+
+**4 → 2** transfers **40 MB down and 12 MB up**, plus headers, through [Cloudflare](https://github.com/cloudflare/speedtest) after confirmation. It can cause lag and counts toward your data allowance. Avoid running it during games or calls.
+
+The load test and adaptive profile send six probes each to 1.1.1.1, 8.8.8.8, and 9.9.9.9. A target needs at least five replies. PulsoRed chooses the most responsive target, breaking ties by lower median latency. The load test uses that target for all three phases.
+
+If average latency rises by more than 30 ms with enough reliable samples, PulsoRed may suggest a background cap of 90% of the observed speed. You decide whether to set it.
 
 </details>
 
 <details>
-<summary>Guía de opciones avanzadas</summary>
+<summary>Compare and change DNS</summary>
 
-Elegí **4** en Inicio para ver las pruebas y los ajustes de red.
+Choose **4 → 6 → 7** to compare providers without changing settings. PulsoRed queries five public domains on every listed IPv4 server, including secondary servers. Providers receive those test names. The test does not read your browsing history.
 
-![Herramientas avanzadas](docs/avanzadas.png)
+![Example DNS comparison showing successful queries, median, and P90](docs/comparativa.png)
 
-## Perfiles
+PulsoRed ranks complete results using **70% median + 30% P90**. Lower scores are better. P90 gives slower replies some weight. Caching can favor the router, so repeat the test at different times. The ranking measures lookup speed. Consider privacy and filtering separately.
 
-En Inicio, elegí **3 → 2** para ver los seis perfiles temporales.
+![DNS providers and recovery controls](docs/dns.png)
 
-![Selector de los seis perfiles temporales](docs/perfiles.png)
-
-Requieren NetLimiter 5 con las prioridades habilitadas y una terminal de administrador. Los modos Gaming, Streaming, Trabajo y Descargas sugieren aplicaciones abiertas y dan prioridad alta a las que elijas. Equilibrado usa prioridad normal. Podés seleccionar manualmente un programa aunque no esté entre los sugeridos.
-
-**Competitivo adaptativo** asigna prioridad crítica a las aplicaciones principales y baja a las de fondo. Elegí ambos grupos y escribí los topes compartidos de fondo en Mbps. Dejá el campo vacío con Enter para omitir un tope. El perfil necesita el limitador de NetLimiter activo.
-
-- El perfil adaptativo y la prueba bajo carga envían seis sondas a cada destino (1.1.1.1, 8.8.8.8 y 9.9.9.9). Eligen el que más responde y desempatan por menor mediana. Exigen cinco respuestas como mínimo. El umbral del perfil es la segunda respuesta más rápida del destino elegido más 30 ms.
-- Dos demoras consecutivas con tráfico de fondo de al menos la mitad de un tope activo reducen los topes diez puntos porcentuales, hasta el 50 % del valor inicial. Cuatro respuestas estables recuperan cinco puntos, hasta el 100 %. Una respuesta ausente interrumpe la racha.
-- Estas reglas afectan solo a las aplicaciones seleccionadas en esta PC. El tráfico de otros equipos y las reglas anteriores pueden influir. No se garantiza una reducción del ping.
-
-**Para terminar**, pulsá **0** en la terminal o esperá el plazo elegido. PulsoRed intenta retirar sus grupos temporales. Si cerraste la ventana de golpe, revisá **3 → 4** y retiralos con **3 → 6**. Los perfiles duran entre 1 y 180 minutos.
-
-## Diagnóstico desde Opciones avanzadas
-
-| Opción | Para qué sirve |
+| DNS menu | Provider or action |
 | --- | --- |
-| **1** | Configurar alertas visuales durante la medición. Con NetLimiter, indica qué programa tuvo más tráfico al aparecer las alertas. La coincidencia no demuestra causalidad. |
-| **7** | Contar radios Wi-Fi visibles y estimar el solapamiento de los canales 1, 6 y 11 en 2,4 GHz con ancho de 20 MHz. Solo aparece si usás Wi-Fi como conexión principal. Requiere una placa Wi-Fi y acceso de Windows a la lista de redes. No mide ocupación real. |
-| **4** | Probar paquetes IPv4 sin fragmentar hacia Cloudflare y Google, hasta la MTU de la placa o 1500 bytes. No modifica la red. |
-| **5** | Ver resultados por fecha y destino. El cambio de P95 solo se calcula para la misma red y destino. Guardarlos en `%LOCALAPPDATA%\PulsoRed\historial.csv` es opcional. |
-| **6** | Comparar o cambiar DNS. |
+| **1** | [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) · 1.1.1.1 and 1.0.0.1 |
+| **2** | [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using/) · 8.8.8.8 and 8.8.4.4 |
+| **3** | [Quad9](https://docs.quad9.net/services/) · 9.9.9.9 and 149.112.112.112 · threat protection |
+| **4** | Enter one or two custom IPv4 servers. |
+| **5** | Obtain DNS automatically through DHCP. |
+| **6** | Restore the first backup for this adapter. |
+| **7** | Compare DNS servers. |
+| **8** | Clear the Windows DNS cache. |
+| **9** | Choose another network adapter. |
+| **10** | [OpenDNS](https://www.opendns.com/setupguide/?device=linksys) · 208.67.222.222 and 208.67.220.220 |
+| **11** | [Control D](https://docs.controld.com/docs/free-dns) · 76.76.2.0 and 76.76.10.0 · unfiltered |
+| **12** | [AdGuard](https://adguard-dns.io/en/blog/adguard-dns-new-addresses.html) · 94.140.14.14 and 94.140.15.15 · ad and tracker filtering |
+| **13** | [CleanBrowsing](https://cleanbrowsing.org/filters) · 185.228.168.9 and 185.228.169.9 · security filter |
 
-## DNS
+To apply a provider, run as administrator, open **4 → 6**, check the adapter, select the provider number, and confirm with **Y**. PulsoRed stores the first backup in `%LOCALAPPDATA%\PulsoRed`. If verification fails, it attempts to restore the previous settings. IPv6 stays unchanged. A VPN, secure browser DNS, or company policy may use different servers.
 
-Elegí **4 → 6 → 7** desde Inicio para comparar DNS. Dentro de DNS, **9** permite elegir otra placa.
+</details>
 
-Se consultan cinco dominios públicos por servidor IPv4, incluidos los secundarios. La prueba envía esos nombres a los proveedores y no utiliza tu historial. Solo se recomiendan perfiles con todas las respuestas válidas. PulsoRed calcula un tiempo ponderado con un 70 % de la mediana y un 30 % del percentil 90, que refleja las respuestas más lentas. Si el actual responde a todo y la mejora no supera el mayor valor entre 3 ms y el 10 % de su tiempo ponderado, sugiere conservarlo.
+## App usage and priorities
 
-![Comparación del DNS actual y siete proveedores, con la mediana y el percentil 90](docs/comparativa.png)
+Choose **2** to view traffic. Without NetLimiter, open the **Network** tab in Windows Resource Monitor. With NetLimiter 5, PulsoRed refreshes the list every second and sorts by combined download and upload traffic. A full green bar marks the busiest app, even when the connection has spare capacity.
 
-Repetí la prueba en distintos momentos. La caché puede favorecer al DNS del router. La recomendación estima tiempos de resolución y no evalúa la calidad de la señal, la privacidad ni la conveniencia de los filtros. Elegir un proveedor requiere confirmación.
+![Example app usage with relative traffic bars](docs/consumo.png)
 
-![Menú de servidores DNS, comparación y recuperación](docs/dns.png)
+<details>
+<summary>Set priorities, limits, and temporary profiles</summary>
 
-| Opción dentro de 8 | Función |
-| --- | --- |
-| **1** | [Cloudflare](https://developers.cloudflare.com/1.1.1.1/ip-addresses/) · 1.1.1.1 y 1.0.0.1 |
-| **2** | [Google Public DNS](https://developers.google.com/speed/public-dns/docs/using/) · 8.8.8.8 y 8.8.4.4 |
-| **3** | [Quad9](https://docs.quad9.net/services/) · 9.9.9.9 y 149.112.112.112, con bloqueo de amenazas |
-| **10** | [OpenDNS](https://www.opendns.com/setupguide/?device=linksys) · 208.67.222.222 y 208.67.220.220 |
-| **11** | [Control D](https://docs.controld.com/docs/free-dns) · 76.76.2.0 y 76.76.10.0, sin filtros |
-| **12** | [AdGuard](https://adguard-dns.io/en/blog/adguard-dns-new-addresses.html) · 94.140.14.14 y 94.140.15.15, filtra publicidad y rastreadores |
-| **13** | [CleanBrowsing](https://cleanbrowsing.org/filters) · 185.228.168.9 y 185.228.169.9, filtro de seguridad |
-| **4** | Ingresar uno o dos servidores IPv4 propios |
-| **5** | Obtener DNS automáticamente por DHCP |
-| **6** | Restaurar la configuración inicial de la placa |
-| **7** | Comparar servidores sin cambiar la configuración |
-| **8** | Vaciar la caché DNS de Windows |
-| **9** | Seleccionar otra interfaz, por ejemplo Wi-Fi o Ethernet |
-
-Para aplicar un proveedor, iniciá como administrador, elegí **4 → 6**, revisá la placa, pulsá el número del proveedor y confirmá con **s**. El primer respaldo queda en `%LOCALAPPDATA%\PulsoRed`. Ante un fallo de verificación, la app intenta recuperar la configuración inmediatamente anterior. IPv6 se conserva. Una VPN, un navegador con DNS seguro o una política de empresa pueden usar otros servidores. Cambiar DNS puede afectar los nombres internos y no garantiza un ping más bajo.
-
-## Salud de red
-
-**4 → 3** muestra la placa, el enlace, la MTU, DHCP, los errores y descartes acumulados. Comprueba la respuesta del router, Internet y DNS. Desde allí podés abrir Conexiones de red o una traza de hasta diez saltos.
-
-**4 → 2** compara la latencia en reposo con la de descarga y subida. Solo tras confirmar transfiere 40 MB de descarga y 12 MB de subida de ceros, más cabeceras, con [Cloudflare](https://github.com/cloudflare/speedtest). Evitá iniciarla durante llamadas, partidas o con datos medidos. Es una estimación breve. Si la demora media aumenta más de 30 ms con suficientes respuestas, propone probar un tope del 90 % de la velocidad observada. No lo aplica automáticamente.
-
-## Consumo en vivo
-
-Elegí **2** para ver qué programas están usando la conexión. Con NetLimiter 5, la tabla se actualiza cada segundo y ordena los programas por la suma de bajada y subida. Las barras verdes comparan cada programa con el de mayor tráfico. Una barra llena no implica que el enlace esté saturado.
-
-![Monitor por aplicación con la descarga en cian, la subida en violeta y barras de actividad relativa](docs/consumo.png)
-
-Sin NetLimiter, la misma opción abre el **Monitor de recursos** de Windows. Entrá en la pestaña **Red** para ver los procesos activos.
-
-## Latencia
-
-Elegí **4 → 1** y medí entre 5 y 900 segundos. Para investigar tirones, compará un minuto en reposo con otro durante tu actividad habitual. Al final podés guardar un CSV en tu carpeta de usuario.
-
-![Diagnóstico con cinco muestras de latencia, tráfico en Mbps y resumen por destino](docs/diagnostico.png)
-
-| Indicador | Cómo leerlo |
-| --- | --- |
-| Router, Cloudflare y Google | Tiempo de respuesta en milisegundos. En la vista compacta aparecen como LAN, CF y G. |
-| Verde y amarillo | Se resaltan en amarillo las demoras superiores a 10 ms al router o 50 ms a Internet. Son referencias orientativas. |
-| Guion rojo | La sonda no obtuvo una respuesta válida. El tiempo de espera es de 900 ms. Esto por sí solo no demuestra pérdida de datos de una aplicación. |
-| Mediana y P95 | La mediana refleja la latencia habitual. El 95 % de las respuestas válidas quedó en el P95 o por debajo. |
-| Variación | Promedio de las diferencias absolutas entre respuestas consecutivas válidas, visible en la vista amplia. |
-| Baja y sube | Tráfico de la placa activa en Mbps. La velocidad de enlace del panel corresponde a la conexión local. |
-
-Si sube la latencia al router, revisá primero el cable o la señal Wi-Fi. Si el router sigue estable y ambos destinos externos se demoran, compará esos momentos con el tráfico de la PC y de los otros dispositivos.
-
-## Prioridades y reglas desde la opción 3
-
-| Tecla | Acción | Requisito |
+| Path | Action | Requires |
 | --- | --- | --- |
-| **1** | Marcar tráfico saliente con DSCP o limitar la subida de un ejecutable. | Windows con NetQoS |
-| **2** | Activar un perfil temporal. | NetLimiter 5 |
-| **3** | Crear un grupo de aplicaciones con prioridad alta, normal o baja y topes compartidos de bajada y subida. | NetLimiter 5 habilitado |
-| **4** | Consultar reglas existentes antes de cambiar prioridades. | Windows o NetLimiter |
-| **5** | Retirar una política de Windows creada por PulsoRed. | Windows con NetQoS |
-| **6** | Retirar un grupo de PulsoRed y sus reglas. | NetLimiter 5 |
-| **7** | Quitar reglas de PulsoRed con RETIRAR o REMOVE, restaurar DNS por placa o revertir el ajuste TCP de PulsoRed. | Administrador |
+| **3 → 1** | Mark outgoing traffic with DSCP or cap an app's upload. | Windows NetQoS |
+| **3 → 2** | Start a temporary profile. | NetLimiter 5 |
+| **3 → 3** | Create a group with shared limits or priority. | NetLimiter 5 |
+| **3 → 4** | View existing rules. | Windows or NetLimiter |
+| **3 → 5** | Remove a Windows rule created by PulsoRed. | Windows NetQoS |
+| **3 → 6** | Remove a PulsoRed group and its rules. | NetLimiter 5 |
+| **3 → 7** | Type `REMOVE` to remove listed PulsoRed rules in English. DNS and TCP recovery have separate prompts. | Administrator |
 
-Las reglas persisten después de salir. El marcado DSCP depende de que la red lo respete y no reserva ancho de banda. Las políticas anteriores siguen vigentes. PulsoRed actúa sobre esta PC y no cambia la configuración del router.
+Persistent rules remain after exit. DSCP depends on network support and cannot reserve bandwidth. PulsoRed changes settings on this PC only. Existing rules and other devices can affect results.
+
+### Temporary profiles
+
+![Six temporary profiles](docs/perfiles.png)
+
+Run as administrator with NetLimiter priorities enabled. Gaming, Streaming, Work, and Downloads suggest open apps and assign high priority to your selection. Balanced uses normal priority. You can also select apps manually.
+
+**Adaptive gaming** assigns critical priority to main apps and low priority to background apps. Enable the NetLimiter limiter, choose both groups, and enter shared background caps in Mbps. Press Enter to skip a cap.
+
+- The threshold is the second-fastest baseline reply plus 30 ms.
+- Two consecutive slow replies while background traffic reaches at least half an active cap reduce caps by ten percentage points, down to 50% of their initial values.
+- Four stable replies restore five percentage points, up to 100%. A missed reply resets the streak.
+
+Profiles last 1–180 minutes. Press **0** to stop early. PulsoRed attempts to remove temporary groups when the profile ends. If you close the terminal abruptly, check **3 → 4** and remove leftover groups with **3 → 6**.
+
+</details>
 
 ---
 
-Las capturas muestran la salida de PowerShell. El monitor y el menú DNS usan datos de ejemplo. Los tonos dependen del tema de la terminal. Para ver las barras y todos los encabezados, usá una ventana de al menos 80 columnas con una fuente monoespaciada como Consolas.
-
-</details>
+Screenshots show PowerShell output with sample data. For full tables, use a terminal at least 80 columns wide and a monospaced font. Colors depend on the terminal theme.
