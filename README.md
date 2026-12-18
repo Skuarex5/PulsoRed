@@ -4,9 +4,15 @@ PulsoRed is a Windows terminal app for checking connection quality, finding band
 
 ## Quick start
 
-1. Keep `PulsoRed.cmd` and `PulsoRed.ps1` in the same folder. Double-click **PulsoRed.cmd**.
-2. Choose **2** for English or **1** for Spanish. The choice lasts for this session.
-3. Choose **1** on the Home screen for an eight-second connection check. It leaves your settings unchanged.
+Open **PowerShell** and paste this command to run PulsoRed without cloning the repository or installing anything.
+
+```powershell
+(irm https://raw.githubusercontent.com/Skuarex5/PulsoRed/main/PulsoRed.ps1).TrimStart([char]0xFEFF) | iex
+```
+
+This downloads and runs the latest [script on main](https://github.com/Skuarex5/PulsoRed/blob/main/PulsoRed.ps1) in memory. Only run it if you trust the source. `TrimStart` removes a leading byte order mark for Windows PowerShell 5.1.
+
+Choose **2** for English or **1** for Spanish. Then choose **1** on the Home screen for an eight-second connection check. It leaves your settings unchanged.
 
 ![PulsoRed Home screen with five options](docs/home.png)
 
@@ -23,23 +29,23 @@ PulsoRed is a Windows terminal app for checking connection quality, finding band
 **Compatibility** — Tested on Windows 10 Enterprise LTSC with Windows PowerShell 5.1 and Ethernet. The network tools use IPv4. For changes, right-click `PulsoRed.cmd` and select **Run as administrator**. NetLimiter 5 is optional. Windows utilities and system messages may follow your system language.
 
 <details>
-<summary>Run from PowerShell or GitHub</summary>
+<summary>Run a local copy or a pinned version</summary>
 
 ### From the project folder
 
-Review the [PowerShell script](PulsoRed.ps1) before running it.
+Keep `PulsoRed.cmd` and `PulsoRed.ps1` together. Double-click **PulsoRed.cmd** or run the following command in PowerShell.
 
 ```powershell
 & ([scriptblock]::Create((Get-Content -LiteralPath .\PulsoRed.ps1 -Raw -Encoding UTF8)))
 ```
 
-### From GitHub after publication
+### From a specific GitHub commit
 
-The URL below is a template. Replace `OWNER` with the repository owner and verify that the pinned commit is available in that repository. This downloads the script into memory for the current session. Review the source before executing it.
+Review the [pinned script](https://github.com/Skuarex5/PulsoRed/blob/2af85487279d2d0f785719e5b812ee698578d902/PulsoRed.ps1) before running it.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/OWNER/PulsoRed/2af85487279d2d0f785719e5b812ee698578d902/PulsoRed.ps1'
-$code = Invoke-RestMethod -Uri $url
+$url = 'https://raw.githubusercontent.com/Skuarex5/PulsoRed/2af85487279d2d0f785719e5b812ee698578d902/PulsoRed.ps1'
+$code = (Invoke-RestMethod -Uri $url).TrimStart([char]0xFEFF)
 & ([scriptblock]::Create($code))
 ```
 
