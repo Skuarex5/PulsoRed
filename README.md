@@ -11,19 +11,31 @@ Open `PulsoRed.cmd` and choose **2** for English. Enter a number and press Enter
 
 ![PulsoRed home screen](docs/home.png)
 
+Choose **5** to compare DNS and check Windows TCP receive auto-tuning. Review the plan before confirming. Changes require administrator privileges. Recovery is under **3 → 7**.
+
 The language applies to this session. Windows tools and system messages may use your system language.
 
 </details>
 
 El ping habitual y el máximo corresponden al servidor con más respuestas. En caso de empate se usa el de menor mediana. Una respuesta perdida no confirma un corte.
 
-![Inicio de PulsoRed con cuatro opciones](docs/inicio.png)
+![Las cinco opciones de Inicio](docs/inicio.png)
 
 - **Número + Enter** para elegir. **0** vuelve un nivel y sale desde Inicio.
 - **2** muestra el consumo. **3** abre prioridades y reglas. **4** abre diagnóstico y DNS.
+- **5** compara DNS y revisa el ajuste automático de recepción TCP. Si hay una mejora disponible, confirmás el plan una sola vez.
 - En el monitor en vivo y durante un perfil, pulsá **0** sin Enter. Las confirmaciones usan **s/N**. Para cambiar ajustes, abrí `PulsoRed.cmd` como administrador.
 
 Dejá `PulsoRed.cmd` y `PulsoRed.ps1` juntos en la misma carpeta.
+
+<details>
+<summary>Qué cambia la optimización automática</summary>
+
+PulsoRed consulta los mismos dominios públicos que la prueba DNS. Conserva el DNS manual. Si usás DNS automático, compara el actual con Cloudflare, Google y Control D sin filtros. Exige respuestas completas y, si el actual también respondió a todo, una ventaja mayor a 3 ms y al 10 % de su puntuación. Un cambio deja los DNS IPv4 en modo manual. Puede afectar nombres privados o una VPN. El tiempo de consulta DNS no indica el ping de una partida.
+
+Si Windows tiene desactivado el ajuste automático de recepción TCP y no lo administra una directiva, propone el modo Normal para toda la PC. Deja los demás modos intactos. Para recuperar el primer respaldo DNS o volver a desactivar el ajuste TCP, usá **3 → 7**. Cada recuperación se confirma por separado.
+
+</details>
 
 <details>
 <summary>Abrir desde PowerShell o GitHub</summary>
@@ -41,7 +53,7 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/6bf38fb25ea78810d7146ab745a64086538578c6/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/2af85487279d2d0f785719e5b812ee698578d902/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
@@ -67,7 +79,7 @@ Requieren NetLimiter 5 con las prioridades habilitadas y una terminal de adminis
 
 **Competitivo adaptativo** asigna prioridad crítica a las aplicaciones principales y baja a las de fondo. Elegí ambos grupos y escribí los topes compartidos de fondo en Mbps. Dejá el campo vacío con Enter para omitir un tope. El perfil necesita el limitador de NetLimiter activo.
 
-- El umbral es la segunda respuesta más rápida de las primeras seis sondas a 1.1.1.1, más 30 ms. Se requieren al menos cuatro respuestas.
+- El perfil adaptativo y la prueba bajo carga envían seis sondas a cada destino (1.1.1.1, 8.8.8.8 y 9.9.9.9). Eligen el que más responde y desempatan por menor mediana. Exigen cinco respuestas como mínimo. El umbral del perfil es la segunda respuesta más rápida del destino elegido más 30 ms.
 - Dos demoras consecutivas con tráfico de fondo de al menos la mitad de un tope activo reducen los topes diez puntos porcentuales, hasta el 50 % del valor inicial. Cuatro respuestas estables recuperan cinco puntos, hasta el 100 %. Una respuesta ausente interrumpe la racha.
 - Estas reglas afectan solo a las aplicaciones seleccionadas en esta PC. El tráfico de otros equipos y las reglas anteriores pueden influir. No se garantiza una reducción del ping.
 
@@ -80,7 +92,7 @@ Requieren NetLimiter 5 con las prioridades habilitadas y una terminal de adminis
 | **1** | Configurar alertas visuales durante la medición. Con NetLimiter, indica qué programa tuvo más tráfico al aparecer las alertas. La coincidencia no demuestra causalidad. |
 | **7** | Contar radios Wi-Fi visibles y estimar el solapamiento de los canales 1, 6 y 11 en 2,4 GHz con ancho de 20 MHz. Solo aparece si usás Wi-Fi como conexión principal. Requiere una placa Wi-Fi y acceso de Windows a la lista de redes. No mide ocupación real. |
 | **4** | Probar paquetes IPv4 sin fragmentar hacia Cloudflare y Google, hasta la MTU de la placa o 1500 bytes. No modifica la red. |
-| **5** | Comparar resúmenes de Cloudflare por fecha. Guardarlos en `%LOCALAPPDATA%\PulsoRed\historial.csv` es opcional. |
+| **5** | Ver resultados por fecha y destino. El cambio de P95 solo se calcula para la misma red y destino. Guardarlos en `%LOCALAPPDATA%\PulsoRed\historial.csv` es opcional. |
 | **6** | Comparar o cambiar DNS. |
 
 ## DNS
@@ -154,7 +166,7 @@ Si sube la latencia al router, revisá primero el cable o la señal Wi-Fi. Si el
 | **4** | Consultar reglas existentes antes de cambiar prioridades. | Windows o NetLimiter |
 | **5** | Retirar una política de Windows creada por PulsoRed. | Windows con NetQoS |
 | **6** | Retirar un grupo de PulsoRed y sus reglas. | NetLimiter 5 |
-| **7** | Revisar y retirar en conjunto reglas identificadas como propias de PulsoRed. Requiere escribir RETIRAR. La restauración de DNS pide confirmación por placa con respaldo. No afecta las reglas anteriores de otros programas. | Administrador |
+| **7** | Quitar reglas de PulsoRed con RETIRAR o REMOVE, restaurar DNS por placa o revertir el ajuste TCP de PulsoRed. | Administrador |
 
 Las reglas persisten después de salir. El marcado DSCP depende de que la red lo respete y no reserva ancho de banda. Las políticas anteriores siguen vigentes. PulsoRed actúa sobre esta PC y no cambia la configuración del router.
 
