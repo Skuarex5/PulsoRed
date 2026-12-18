@@ -669,36 +669,29 @@ function Inicio {
  Write-Host 'Prueba rápida       0  Salir'
 }
 function Resumen-Rapido($m){
- $datos=foreach($nombre in 'Router','Google','Cloudflare'){
-  $v=@($m|ForEach-Object {$_.$nombre}|Where-Object {$_ -ge 0}|Sort-Object)
-  $mediana=if($v.Count){$v[[math]::Floor($v.Count/2)]}else{-1}
-  $texto=if($v.Count){"$mediana ms"}else{'sin respuesta'}
-  if($v.Count -lt $m.Count){$texto+=" ($($v.Count)/$($m.Count))"}
-  [pscustomobject]@{Nombre=$nombre;Ms=$mediana;Texto="$nombre $texto"}
- }
- $sinRed=@($m|Where-Object {$_.Google -lt 0 -and $_.Cloudflare -lt 0}).Count
+ $total=$m.Count
  $local=@($m|Where-Object {$_.Router -lt 0 -or $_.Router -gt 10}).Count
- $picos=@($m|Where-Object {$_.Google -gt ($datos[1].Ms+30) -and $_.Cloudflare -gt ($datos[2].Ms+30)}).Count
- $faltan=@($m|Where-Object {$_.Google -lt 0 -or $_.Cloudflare -lt 0}).Count
- if($sinRed){Aviso "Ambos destinos sin respuesta en $sinRed de $($m.Count) rondas. Repetí la prueba."}
- elseif($local -ge 2){Aviso 'El router tardó o no respondió varias veces.'}
- elseif($picos){Aviso "El ping subió en ambos destinos en $picos de $($m.Count) rondas."}
- elseif($faltan){
-  $afectados=@('Google','Cloudflare' | Where-Object {
-   $destino=$_
-   @($m | Where-Object {$_.$destino -lt 0}).Count -gt 0
-  })
-  if($afectados.Count -eq 1){Titulo "Solo $($afectados[0]) dejó de responder en $faltan de $($m.Count) intentos."}
-  else{Aviso 'Google y Cloudflare fallaron en momentos distintos.'}
+ $sinRed=@($m|Where-Object {$_.Google -lt 0 -and $_.Cloudflare -lt 0}).Count
+ $parcial=@($m|Where-Object {($_.Google -lt 0) -xor ($_.Cloudflare -lt 0)}).Count
+ # Comparar tiempos del mismo destino para no confundir rutas distintas con picos.
+ $datos=foreach($nombre in 'Google','Cloudflare'){
+  $v=@($m|ForEach-Object {$_.$nombre}|Where-Object {$_ -ge 0}|Sort-Object)
+  if($v.Count){
+   [pscustomobject]@{Respuestas=$v.Count;Ping=$v[[math]::Floor($v.Count/2)];Maximo=$v[-1]}
+  }
  }
- elseif($datos[1].Ms -gt 50 -and $datos[2].Ms -gt 50){Aviso 'Ping alto en ambos destinos. Compará con la prueba bajo carga (4 → 10).'}
- elseif($datos[1].Ms -gt 50 -or $datos[2].Ms -gt 50){
-  $lento=if($datos[1].Ms -gt 50){'Google'}else{'Cloudflare'}
-  Titulo "Ping alto solo hacia $lento."
- }
- elseif($local){Titulo 'Una respuesta del router tardó o falló.'}
+ $ref=$datos|Sort-Object @{Expression='Respuestas';Descending=$true},Ping|Select-Object -First 1
+ if(!$ref){Aviso 'Sin respuesta de Internet. Probá abrir una página.'}
+ elseif($sinRed){Aviso "Internet sin respuesta en $sinRed de $total intentos. Repetí la prueba."}
+ elseif($ref.Maximo -gt ($ref.Ping+30)){Aviso 'Hubo un salto de ping. Podrías notar tirones.'}
+ elseif($ref.Ping -gt 50){Aviso 'Ping elevado en la ruta medida. Podrías notar retrasos.'}
+ elseif($parcial){Titulo 'Internet respondió en cada intento, con fallos parciales.'}
+ elseif($local){Titulo 'Internet respondió en cada intento.'}
  else{Write-Host '  Conexión estable durante la prueba.' -ForegroundColor Green}
- Write-Host ('  '+($datos.Texto -join '  ·  '))
+ if($ref){Write-Host "  Ruta de referencia  ·  Ping habitual $($ref.Ping) ms  ·  Máximo $($ref.Maximo) ms"}
+ if($local){Aviso "Router lento o sin respuesta en $local de $total intentos."}
+ else{Write-Host '  Conexión al router estable.' -ForegroundColor Green}
+ if($parcial){Write-Host "  En $parcial de $total intentos respondió solo uno de los dos servidores." -ForegroundColor Gray}
 }
 function Rapida {
  Clear-Host
