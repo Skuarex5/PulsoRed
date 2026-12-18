@@ -4,7 +4,70 @@ $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity
 $svc=$null
 $en=$false
 $panel=84
-$ui=@{Col=0}
+$ui=@{Col=0;Filas=0;Lineas=[Collections.Generic.Queue[object]]::new();Repetir=$false}
+$interactivo=$Host.Name -eq 'ConsoleHost' -and ![Console]::IsInputRedirected -and ![Console]::IsOutputRedirected
+function Medidas {
+ $tam=$Host.UI.RawUI.WindowSize
+ "$($tam.Width)x$($tam.Height)"
+}
+function Limpiar-Pantalla {
+ $ui.Col=0
+ $ui.Filas=0
+ $ui.Lineas.Clear()
+ if($interactivo){$ui.Tamano=Medidas}
+ Clear-Host
+}
+function Registrar-Tramo($mensaje,$ForegroundColor,$BackgroundColor,$NoNewline){
+ if($interactivo -and !$ui.Repetir){
+  # Acotar el historial visual de las mediciones largas.
+  if($ui.Lineas.Count -ge 1200){
+   do{$vieja=$ui.Lineas.Dequeue()}while($vieja.Continuar -and $ui.Lineas.Count)
+  }
+  $ui.Lineas.Enqueue(@{Texto=[string]$mensaje;Color=$ForegroundColor;Fondo=$BackgroundColor;Continuar=[bool]$NoNewline;Panel=$panel})
+ }
+}
+# Solo se reproduce la salida visual, nunca la acción que la generó.
+function Redibujar {
+ $ui.Tamano=Medidas
+ $ui.Col=0
+ Clear-Host
+ $ui.Repetir=$true
+ try{
+  if($ui.Filas){Espacio-Superior $ui.Filas}
+  foreach($parte in $ui.Lineas){
+   $panel=$parte.Panel
+   $cadena=$parte.Texto
+   if($cadena -match '^─+$'){$cadena='─'*[math]::Max(0,((Ancho)-$ui.Col))}
+   Escribir $cadena -ForegroundColor $parte.Color -BackgroundColor $parte.Fondo -NoNewline:$parte.Continuar
+  }
+ }finally{$ui.Repetir=$false}
+}
+function Leer-Menu($etiqueta){
+ if($etiqueta){Tramo ($etiqueta+': ') White}
+ $entrada=''
+ while($true){
+  if((Medidas) -ne $ui.Tamano){
+   Start-Sleep -Milliseconds 60
+   Redibujar
+   Write-Host $entrada -NoNewline
+  }
+  if(![Console]::KeyAvailable){Start-Sleep -Milliseconds 65;continue}
+  $tecla=[Console]::ReadKey($true)
+  if($tecla.Key -eq 'Enter'){
+   Registrar-Tramo $entrada White $null $false
+   Write-Host ''
+   return $entrada
+  }
+  if($tecla.Key -eq 'Backspace' -and $entrada.Length){
+   $entrada=$entrada.Substring(0,$entrada.Length-1)
+   Write-Host "`b `b" -NoNewline
+  }
+  if($tecla.KeyChar -match '^[0-9]$' -and $entrada.Length -lt 2){
+   $entrada+=$tecla.KeyChar
+   Write-Host $tecla.KeyChar -NoNewline
+  }
+ }
+}
 function Texto($es,$ingles){if($en){$ingles}else{$es}}
 function Columnas {
  $w=try{$Host.UI.RawUI.WindowSize.Width}catch{0}
@@ -14,6 +77,7 @@ function Columnas {
 function Ancho {[math]::Min($panel,[math]::Max(1,(Columnas)-2))}
 # Compartir el margen entre fragmentos de color y recalcularlo en cada línea.
 function Escribir($mensaje,$ForegroundColor='Gray',$BackgroundColor,[switch]$NoNewline){
+ Registrar-Tramo $mensaje $ForegroundColor $BackgroundColor $NoNewline
  $estilo=@{ForegroundColor=$ForegroundColor}
  if($BackgroundColor){$estilo.BackgroundColor=$BackgroundColor}
  $resto=[string]$mensaje
@@ -41,13 +105,14 @@ function Mostrar-Tabla {
  $input | Out-String -Stream -Width ([math]::Max(20,(Ancho))) | ForEach-Object {Escribir $_}
 }
 function Espacio-Superior($filas){
+ $ui.Filas=$filas
  $alto=try{$Host.UI.RawUI.WindowSize.Height}catch{0}
  $libres=[math]::Max(0,[math]::Floor(($alto-$filas)/2))
  if($libres -gt 0){Write-Host ("`n"*[int]$libres) -NoNewline}
 }
 function Elegir-Idioma {
  $panel=32
- Clear-Host
+ Limpiar-Pantalla
  Espacio-Superior 12
  Escribir ''
  Tramo '      ╭╮' Cyan;Escribir ''
@@ -68,7 +133,11 @@ function Titulo($s){Escribir "  $s" -ForegroundColor Cyan}
 function Aviso($s){Tramo '  !  ' Yellow; Escribir $s -ForegroundColor Yellow}
 function Preguntar($s,[switch]$Menu){
  if($s.Length+8 -gt (Ancho)){Escribir $s;Tramo '  ›  ' Cyan;$s=''}else{Tramo '  ›  ' Cyan}
- $valor=(Read-Host $s).Trim()
+ if($Menu -and $interactivo){$valor=Leer-Menu $s}
+ else{
+  $valor=(Read-Host $s).Trim()
+  Registrar-Tramo ("$s  "+$valor) White $null $false
+ }
  $ui.Col=0
  if($valor -eq '0' -and !$Menu){throw [OperationCanceledException]::new()}
  return $valor
@@ -285,7 +354,7 @@ function Panel-Dns {
   if(!$nic){throw (Texto 'No se encontró una interfaz IPv4.' 'No IPv4 adapter found.')}
  }
  while($true){
-  Clear-Host
+  Limpiar-Pantalla
   Cabecera 'DNS'
   $cfg=Estado-Dns $nic
   Titulo "$($nic.Name)  ·  IPv4  ·  $(Describir-Dns $cfg)"
@@ -326,7 +395,7 @@ function Panel-Dns {
  }
 }
 function Prueba-Carga {
- Clear-Host
+ Limpiar-Pantalla
  Cabecera (Texto 'Latencia bajo carga' 'Latency under load')
  $red=Ruta
  Aviso (Texto 'Puede causar tirones. Evitá hacerla en partidas o llamadas.' 'This may cause lag. Avoid running during games or calls.')
@@ -386,7 +455,7 @@ function Prueba-Carga {
  }finally{$p.Dispose();$cliente.Dispose()}
 }
 function Salud {
- Clear-Host
+ Limpiar-Pantalla
  Cabecera (Texto 'Estado de la red' 'Network status')
  $red=Ruta
  $nic=$red.nic
@@ -764,7 +833,7 @@ function Resumen-Rapido($m){
 }
 function Rapida {
  $panel=70
- Clear-Host
+ Limpiar-Pantalla
  $net=Ruta -Silencio
  Titulo (Texto "Probando $($net.nic.Name) durante unos 8 segundos…" "Testing $($net.nic.Name) for about 8 seconds…")
  $dest=@($net.gw,'1.1.1.1','8.8.8.8')
@@ -851,9 +920,9 @@ function Monitor {
  do{
   $limite=[math]::Max(1,[math]::Min(15,($Host.UI.RawUI.WindowSize.Height-13)))
   $apps=@(Aplicaciones|Select-Object -First $limite)
-  $layout="$($apps.Count)-$(Ancho)-$limite"
-  if($layout -ne $anterior){Clear-Host;$anterior=$layout}
-  else{try{[Console]::SetCursorPosition(0,0)}catch{Clear-Host}}
+  $layout="$($apps.Count)-$(Medidas)-$limite"
+  if($layout -ne $anterior){Limpiar-Pantalla;$anterior=$layout}
+  else{$ui.Lineas.Clear();try{[Console]::SetCursorPosition(0,0)}catch{Limpiar-Pantalla}}
   Cabecera (Texto 'En vivo' 'Live usage')
   Tabla $apps
   Escribir ''
@@ -862,7 +931,7 @@ function Monitor {
  }until(Tecla-Volver)
 }
 function Medir([int]$n,[int]$alerta=50){
- Clear-Host
+ Limpiar-Pantalla
  Cabecera (Texto 'Diagnóstico' 'Diagnostics')
  $net=Ruta
  $dest=@($net.gw,'1.1.1.1','8.8.8.8')
@@ -1116,7 +1185,7 @@ if($Prueba){
 $vista='Inicio'
 :panelPrincipal while($true){
  try{
-  Clear-Host
+  Limpiar-Pantalla
   $wifi=$false
   if($vista -eq 'Opciones avanzadas'){
    $wifi=try{(Ruta -Silencio).nic.NetworkInterfaceType -eq 'Wireless80211'}catch{$false}
@@ -1127,7 +1196,7 @@ $vista='Inicio'
    $vista='Inicio'
    continue panelPrincipal
   }
-  Clear-Host
+  Limpiar-Pantalla
   switch("$vista/$opcion"){
    'Inicio/1'{Rapida}
    'Inicio/2'{
@@ -1140,7 +1209,7 @@ $vista='Inicio'
    'Prioridades y reglas/1'{Cabecera (Texto 'Prioridad de Windows' 'Windows priority');Politica-Windows}
    'Prioridades y reglas/2'{Perfil}
    'Prioridades y reglas/3'{Cabecera (Texto 'Nuevo grupo' 'New group');Crear-Regla}
-   'Prioridades y reglas/4'{Clear-Host;Cabecera (Texto 'Reglas' 'Rules');if($svc){Reglas|Format-Table $camposRegla|Mostrar-Tabla};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n=(Texto 'Tope subida Mbps (0 sin límite)' 'Upload Mbps (0 unlimited)');e={$_.ThrottleRate/1e6}}|Format-Table|Mostrar-Tabla}
+   'Prioridades y reglas/4'{Limpiar-Pantalla;Cabecera (Texto 'Reglas' 'Rules');if($svc){Reglas|Format-Table $camposRegla|Mostrar-Tabla};Get-NetQosPolicy | Select-Object Name,AppPathName,@{n=(Texto 'Tope subida Mbps (0 sin límite)' 'Upload Mbps (0 unlimited)');e={$_.ThrottleRate/1e6}}|Format-Table|Mostrar-Tabla}
    'Prioridades y reglas/5'{Cabecera (Texto 'Retirar regla' 'Remove rule');Politica-Windows -Quitar}
    'Prioridades y reglas/6'{Cabecera (Texto 'Retirar grupo' 'Remove group');Retirar}
    'Prioridades y reglas/7'{Restaurar-Red}
