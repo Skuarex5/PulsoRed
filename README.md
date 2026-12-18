@@ -28,7 +28,7 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/955230fead22b82adccc7bc36552ce4bb73de814/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/ed9462639882ac7c15006efbe01f28ee98c6592d/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
@@ -65,15 +65,14 @@ Para empezar, elegí **11**. PulsoRed toma una muestra de 15 segundos con el tr�
 | Opción | Para qué sirve |
 | --- | --- |
 | **1** | Configurar alertas visuales durante la medición. Con NetLimiter, indica qué programa tuvo más tráfico al aparecer las alertas. La coincidencia no demuestra causalidad. |
-| **15** | Contar radios Wi-Fi visibles y estimar el solapamiento de los canales 1, 6 y 11 en 2,4 GHz con ancho de 20 MHz. Requiere una placa Wi-Fi y acceso de Windows a la lista de redes. No mide ocupación real. |
-| **16** | Ver enlace Ethernet, controlador, errores, RSS, moderación de interrupciones y ajustes que expone la placa. Las modificaciones son manuales. |
+| **15** | Contar radios Wi-Fi visibles y estimar el solapamiento de los canales 1, 6 y 11 en 2,4 GHz con ancho de 20 MHz. Solo aparece si usás Wi-Fi como conexión principal. Requiere una placa Wi-Fi y acceso de Windows a la lista de redes. No mide ocupación real. |
 | **17** | Probar paquetes IPv4 sin fragmentar hacia Cloudflare y Google, hasta la MTU de la placa o 1500 bytes. No modifica la red. |
 | **18** | Comparar resúmenes de Cloudflare por fecha. Guardarlos en `%LOCALAPPDATA%\PulsoRed\historial.csv` es opcional. |
 | **19** | Revisar y retirar en conjunto reglas identificadas como propias de PulsoRed. Requiere escribir RETIRAR. La restauración de DNS pide confirmación por placa con respaldo. No afecta las reglas anteriores de otros programas. |
 
 ## DNS
 
-Pulsá **W** en el menú avanzado para obtener una recomendación para tu Wi-Fi. Si hay varias placas inalámbricas conectadas, elegí una. Para Ethernet u otra conexión, entrá en **8 → 7**. Podés cambiar de placa desde **8 → 9**. Si Windows dirige las consultas por otra interfaz, PulsoRed avisa y detiene la comparación.
+Pulsá **W** para comparar DNS en tu conexión activa, tanto por Ethernet como por Wi-Fi. Para elegir otra placa, usá **8 → 9** y después **7**.
 
 Se consultan cinco dominios públicos por servidor IPv4, incluidos los secundarios. La prueba envía esos nombres a los proveedores y no utiliza tu historial. Solo se recomiendan perfiles con todas las respuestas válidas. PulsoRed calcula un tiempo ponderado con un 70 % de la mediana y un 30 % del percentil 90, que refleja las respuestas más lentas. Si el actual responde a todo y la mejora no supera el mayor valor entre 3 ms y el 10 % de su tiempo ponderado, sugiere conservarlo.
 
