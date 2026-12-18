@@ -135,21 +135,11 @@ function Comparar-Dns($cfg){
  Write-Host '  Se priorizan respuestas completas y luego mediana y P90.'
  Write-Host '  La caché influye. El DNS no mide la señal ni el ping de un juego.'
 }
-function Recomendar-Wifi {
+function Recomendar-Dns {
  Clear-Host
- Cabecera 'DNS para Wi-Fi'
- $wifi=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object {
-  $_.NetworkInterfaceType -eq 'Wireless80211' -and $_.OperationalStatus -eq 'Up' -and $_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)
- })
- if(!$wifi.Count){Aviso 'No hay Wi-Fi activo. Conectate a la red que querés medir o usá 8 → 7 para Ethernet.';return}
- $idx=0
- if($wifi.Count -gt 1){
-  for($j=0;$j -lt $wifi.Count;$j++){Write-Host "  $($j+1)  $($wifi[$j].Name)"}
-  $k=Preguntar 'Placa Wi-Fi (Enter cancela)'
-  if($k -notmatch '^[1-9]\d{0,3}$' -or [int]$k -gt $wifi.Count){return}
-  $idx=[int]$k-1
- }
- $cfg=Estado-Dns $wifi[$idx]
+ Cabecera 'DNS de tu conexión'
+ $red=Ruta -Silencio
+ $cfg=Estado-Dns $red.nic
  Comparar-Dns $cfg
 }
 function Validar-IPs($valores){
@@ -453,25 +443,6 @@ function Analizar-Wifi {
   Write-Host '  Estima solapamiento por cantidad de radios visibles. No mide ocupación real.'
  }
 }
-function Ethernet {
- Cabecera 'Ethernet'
- $placas=@(Get-NetAdapter -Physical|Where-Object {$_.InterfaceType -eq 6 -or $_.MediaType -eq '802.3'})
- if(!$placas.Count){Aviso 'No se detectó una placa Ethernet física.';return}
- foreach($p in $placas){
-  Titulo "$($p.Name) · $($p.Status) · $($p.LinkSpeed) · controlador $($p.DriverVersion)"
-  $a=Get-NetAdapterStatistics -Name $p.Name
-  $props=@(Get-NetAdapterAdvancedProperty -Name $p.Name -ErrorAction SilentlyContinue|Where-Object RegistryKeyword -match 'RSS|EEE|InterruptModeration|SpeedDuplex|FlowControl')
-  $props|Format-Table DisplayName,DisplayValue -AutoSize|Out-Host
-  $errores=$a.ReceivedPacketErrors+$a.OutboundPacketErrors
-  Write-Host "  Errores acumulados: $errores"
-  if($errores){Aviso 'Comprobá cable y puerto antes de modificar el controlador.'}
-  if($props|Where-Object {$_.RegistryKeyword -eq '*SpeedDuplex' -and $_.RegistryValue[0] -ne '0'}){Aviso 'Revisá si necesitás velocidad fija. Normalmente se usa autonegociación.'}
-  if($props|Where-Object {$_.RegistryKeyword -eq '*RSS' -and $_.RegistryValue[0] -eq '0'}){Aviso 'RSS está apagado. Si la CPU se satura, probá comparar con RSS activo.'}
- }
- if((Preguntar '¿Abrir propiedades de conexiones para revisar ajustes manualmente? [s/N]') -eq 's'){
-  Start-Process -FilePath "$env:windir\System32\control.exe" -ArgumentList 'ncpa.cpl' -WindowStyle Normal
- }
-}
 function Medir-Mtu {
  Cabecera 'MTU IPv4  /  sin fragmentación'
  $net=Ruta
@@ -714,7 +685,7 @@ function Rapida {
  Registrar-Medicion $m $net.nic.Name
  Resumen-Rapido $m
 }
-function Avanzadas($grupo=''){
+function Avanzadas($grupo='',$esWifi=$false){
  Cabecera 'Opciones avanzadas'
  switch($grupo){
   'A'{
@@ -727,11 +698,10 @@ function Avanzadas($grupo=''){
    Atajo 18 'Comparar pruebas anteriores'
   }
   'B'{
-   Linea 'WI-FI, CABLE Y DNS'
-   Atajo 15 'Buscar un canal Wi-Fi menos ocupado'
-   Atajo 16 'Revisar la conexión por cable'
-   Atajo ' W' 'Buscar el DNS más rápido para tu Wi-Fi'
+   Linea 'RED Y DNS'
+   Atajo ' W' 'Buscar el DNS más rápido para tu conexión'
    Atajo ' 8' 'Comparar, cambiar o restaurar DNS'
+   if($esWifi){Atajo 15 'Buscar un canal Wi-Fi menos ocupado'}
    Write-Host '  El DNS ayuda a encontrar sitios por nombre.' -ForegroundColor Gray
   }
   'C'{
@@ -754,7 +724,7 @@ function Avanzadas($grupo=''){
   default{
    Linea '¿QUÉ QUERÉS HACER?'
    Atajo A 'Investigar cortes o lag'
-   Atajo B 'Revisar Wi-Fi, cable o DNS'
+   Atajo B 'Red y DNS'
    Atajo C 'Priorizar apps o limitar su consumo' Magenta
    Atajo D 'Ver reglas o deshacer cambios' Yellow
    Write-Host ''
@@ -768,10 +738,11 @@ function Avanzadas($grupo=''){
 function Elegir-Avanzada {
  $grupo=''
  while($true){
-  Avanzadas $grupo
+  $esWifi=try{(Ruta -Silencio).nic.NetworkInterfaceType -eq 'Wireless80211'}catch{$false}
+  Avanzadas $grupo $esWifi
   do{
    $clave=Preguntar 'Opción'
-   $valida=$clave -match '^(W|[A-D]|[0-9]|1[0-9])$'
+   $valida=$clave -match '^(W|[A-D]|[0-9]|1[0-47-9])$' -or ($clave -eq '15' -and $esWifi)
    if(!$valida){Aviso 'Elegí una opción del menú.'}
   }until($valida)
   if($clave -match '^[A-D]$'){$grupo=$clave}
@@ -1138,11 +1109,10 @@ $avanzado=$false
  '13'{Clear-Host;Perfil '6'}
  '14'{Clear-Host;Perfil}
  '15'{Clear-Host;Analizar-Wifi}
- '16'{Clear-Host;Ethernet}
  '17'{Clear-Host;Medir-Mtu}
  '18'{Clear-Host;Historial}
  '19'{Clear-Host;Restaurar-Red}
- 'W'{Recomendar-Wifi}
+ 'W'{Recomendar-Dns}
  '8'{Panel-Dns;continue panelPrincipal}
  '9'{Salud;continue panelPrincipal}
  '10'{Prueba-Carga}
