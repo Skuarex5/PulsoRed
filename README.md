@@ -41,7 +41,7 @@ Revisá el [código de PulsoRed](PulsoRed.ps1) y ejecutá este comando desde la 
 Cuando el repositorio esté publicado, reemplazá `USUARIO` por el propietario del repo. Esta versión se carga en memoria desde un commit específico. Revisá el origen antes de ejecutarla.
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/d3c03fec7bfbc84c23fc69d21ede7ec8c5d5cc2d/PulsoRed.ps1'
+$url = 'https://raw.githubusercontent.com/USUARIO/PulsoRed/6bf38fb25ea78810d7146ab745a64086538578c6/PulsoRed.ps1'
 $codigo = Invoke-RestMethod -Uri $url
 & ([scriptblock]::Create($codigo))
 ```
